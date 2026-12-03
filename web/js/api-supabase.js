@@ -142,6 +142,43 @@ export function createApi(cfg) {
     creaAvviso: async (a) => ok(await sb.from("avvisi").insert({ ...a, autore_id: me.id })),
     eliminaAvviso: async (id) => ok(await sb.from("avvisi").delete().eq("id", id)),
 
+    // ----- sondaggi
+    async sondaggi() {
+      const [lista, totali] = await Promise.all([
+        sb.from("sondaggi").select("*, opzioni:sondaggi_opzioni(*), risposte:sondaggi_risposte(*, socio:soci(nome,cognome))").order("created_at", { ascending: false }).limit(60),
+        sb.rpc("totali_sondaggi"),
+      ]);
+      const tot = ok(totali);
+      return ok(lista).map((s) => ({ ...s, opzioni: s.opzioni.sort((a, b) => a.ordine - b.ordine),
+        mia: s.risposte.find((r) => r.socio_id === me.id) || null,
+        totali: tot.filter((t) => t.sondaggio_id === s.id) }));
+    },
+    async sondaggiDaVotare() {
+      const [l, r] = await Promise.all([sb.from("sondaggi").select("id,chiuso,scadenza"), sb.from("sondaggi_risposte").select("sondaggio_id").eq("socio_id", me.id)]);
+      const fatti = new Set(ok(r).map((x) => x.sondaggio_id));
+      return ok(l).filter((s) => !s.chiuso && (!s.scadenza || new Date(s.scadenza) > new Date()) && !fatti.has(s.id)).length;
+    },
+    async salvaSondaggio({ id, opzioni, ...d }) {
+      let sid = id;
+      if (id) ok(await sb.from("sondaggi").update(d).eq("id", id));
+      else sid = ok(await sb.from("sondaggi").insert({ ...d, creato_da: me.id }).select("id").single()).id;
+      const tenute = opzioni.filter((o) => o.id).map((o) => o.id);
+      if (id) {
+        let q = sb.from("sondaggi_opzioni").delete().eq("sondaggio_id", sid);
+        if (tenute.length) q = q.not("id", "in", `(${tenute.join(",")})`);
+        ok(await q);
+      }
+      const righe = opzioni.map((o, i) => ({ ...(o.id ? { id: o.id } : {}), sondaggio_id: sid, testo: o.testo, conta: o.conta !== false, ordine: i }));
+      const nuove = righe.filter((o) => !o.id), vecchie = righe.filter((o) => o.id);
+      if (vecchie.length) ok(await sb.from("sondaggi_opzioni").upsert(vecchie));
+      if (nuove.length) ok(await sb.from("sondaggi_opzioni").insert(nuove));
+      return sid;
+    },
+    chiudiSondaggio: async (id, chiuso) => ok(await sb.from("sondaggi").update({ chiuso }).eq("id", id)),
+    eliminaSondaggio: async (id) => ok(await sb.from("sondaggi").delete().eq("id", id)),
+    vota: async (id, opzioni, quantita, note) => ok(await sb.rpc("vota_sondaggio", { p_sondaggio: id, p_opzioni: opzioni, p_quantita: quantita ?? null, p_note: note ?? null })),
+    ritiraVoto: async (id) => ok(await sb.rpc("ritira_voto_sondaggio", { p_sondaggio: id })),
+
     // ----- convenzioni
     convenzioni: async () => ok(await sb.from("convenzioni").select("*").eq("attiva", true).order("negozio")),
     async salvaConvenzione(c) {

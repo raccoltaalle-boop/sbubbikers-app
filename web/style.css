@@ -393,3 +393,42 @@ details.more summary { font-weight: 700; color: var(--accent); cursor: pointer; 
 .im-row b { display: block; font-size: 14px; line-height: 1.25; }
 .im-row small { display: block; color: var(--muted); font-size: 12.5px; margin-top: 2px; }
 .im-row.gia { opacity: .5; cursor: default; }
+
+/* ---------- sondaggi ---------- */
+.tab .ico { position: relative; }
+.tab-dot { position: absolute; top: -4px; right: -10px; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px; background: var(--accent); color: var(--accent-ink); font: 700 11px/18px var(--body); text-align: center; }
+.poll h3 { margin-bottom: 2px; }
+.poll .note { margin: 4px 0 6px; }
+.popts { display: flex; flex-direction: column; gap: 6px; margin: 10px 0; }
+.popt { position: relative; overflow: hidden; display: flex; align-items: center; gap: 10px; width: 100%; text-align: left; border: 1.5px solid var(--line); background: var(--card); border-radius: 12px; padding: 10px 12px; min-height: 46px; font: 600 15px/1.25 var(--body); color: var(--ink); }
+.popt-bar { position: absolute; inset: 0 auto 0 0; background: var(--accent-soft); z-index: 0; transition: width .3s; }
+.popt > span:not(.popt-bar) { position: relative; z-index: 1; }
+.popt-box { flex: none; width: 22px; height: 22px; border-radius: 50%; border: 2px solid var(--line); display: grid; place-items: center; font-size: 13px; color: var(--accent-ink); }
+.popt[aria-pressed="true"] { border-color: var(--accent); }
+.popt[aria-pressed="true"] .popt-box { background: var(--accent); border-color: var(--accent); }
+.popt-t { flex: 1; }
+.popt-n { font: 700 15px/1 var(--display); color: var(--ink-2); }
+.popt:disabled { opacity: 1; cursor: default; }
+.pq { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 6px 0; font-size: 14px; }
+.stepper { display: flex; align-items: center; gap: 4px; border: 1.5px solid var(--line); border-radius: 12px; padding: 2px; flex: none; }
+.stepper button { width: 38px; height: 36px; border: 0; background: none; font: 700 20px/1 var(--body); color: var(--ink); border-radius: 9px; }
+.stepper b { min-width: 26px; text-align: center; font: 700 17px/1 var(--display); }
+.pn { margin: 6px 0; }
+.pact { display: flex; align-items: center; gap: 12px; margin-top: 8px; flex-wrap: wrap; }
+.pok { color: var(--ok, #1a7f37); font-weight: 700; }
+.ptot { margin-top: 8px; font-size: 13px; color: var(--muted); }
+.pnomi { margin-top: 6px; font-size: 14px; }
+.pnomi summary { cursor: pointer; font-weight: 700; color: var(--accent); }
+.pgr { margin-top: 8px; }
+.pgr ul { margin: 4px 0 0; padding-left: 18px; }
+.pgr li { margin: 2px 0; }
+.pgr i { color: var(--muted); }
+.pqn { color: var(--ink-2); font-weight: 700; }
+.padm { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; padding-top: 10px; border-top: 1px dashed var(--line); }
+.padm .btn.small { min-height: 32px; padding: 4px 10px; font-size: 13px; }
+.poll.closed .popt-box { display: none; }
+details.chiusi { margin-top: 14px; }
+details.chiusi > summary { cursor: pointer; font: 700 18px/1.2 var(--display); text-transform: uppercase; color: var(--muted); padding: 6px 2px; }
+.so-row { display: flex; gap: 6px; margin-bottom: 6px; }
+.so-row .input { flex: 1; }
+.so-sub { margin: 2px 0 8px 28px; width: calc(100% - 28px); }

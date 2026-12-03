@@ -82,6 +82,22 @@ export function createApi() {
   const wait = (x) => new Promise((r) => setTimeout(() => r(structuredClone(x)), 120));
   const socio = (id) => db.soci.find((s) => s.id === id);
   const meObj = () => (db.me ? socio(db.me) : null);
+  const sondaggiDemo = () => {
+    if (db.sondaggi) return;
+    const fra = (g) => { const d = new Date(); d.setDate(d.getDate() + g); d.setHours(20, 0, 0, 0); return d.toISOString(); };
+    const o = (t, conta = true) => ({ id: uid(), testo: t, conta });
+    const cena = { id: uid(), titolo: "Cena sociale di fine anno 🍝", descrizione: "Venerdì 18 dicembre al Ristorante La Darsena, ore 20:30. Menù di pesce 35 €.", tipo: "adesione", multipla: false,
+      chiede_quantita: true, etichetta_quantita: "Quante persone (te compreso)?", chiede_note: true, etichetta_note: "Note (allergie, menù…)", visibilita: "pubblico",
+      scadenza: fra(9), chiuso: false, created_at: new Date().toISOString(), opzioni: [o("Ci sono"), o("Forse", false), o("Non vengo", false)] };
+    const gita = { id: uid(), titolo: "Gita di primavera: dove andiamo?", descrizione: "Weekend di aprile, scegli anche più mete.", tipo: "scelta", multipla: true,
+      chiede_quantita: false, chiede_note: false, visibilita: "admin", scadenza: null, chiuso: false, created_at: new Date(Date.now() - 864e5).toISOString(),
+      opzioni: [o("Lago di Garda"), o("Toscana – Chianti"), o("Dolomiti")] };
+    db.sondaggi = [cena, gita];
+    const altri = db.soci.filter((x) => x.id !== db.me).slice(0, 5);
+    db.risposte = altri.map((x, i) => ({ sondaggio_id: cena.id, socio_id: x.id, opzioni: [cena.opzioni[i % 3 === 2 ? 2 : i % 4 === 3 ? 1 : 0].id],
+      quantita: i % 2 ? 2 : 1, note: i === 1 ? "celiaco" : null, updated_at: new Date().toISOString() }))
+      .concat(altri.slice(0, 3).map((x, i) => ({ sondaggio_id: gita.id, socio_id: x.id, opzioni: [gita.opzioni[i % 3].id, gita.opzioni[(i + 1) % 3].id], quantita: null, note: null, updated_at: new Date().toISOString() })));
+  };
   const soloSuper = () => { if (meObj()?.ruolo !== "superadmin") throw new Error("Solo superadmin"); };
   const soloAdmin = () => { if (!["admin", "superadmin"].includes(meObj()?.ruolo)) throw new Error("Solo admin"); };
   const codice = () => Array.from({ length: 8 }, () => "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"[Math.floor(Math.random() * 32)]).join("");
@@ -138,6 +154,45 @@ export function createApi() {
     avvisi: () => wait([...db.avvisi].sort((a, b) => b.created_at.localeCompare(a.created_at)).map((a) => ({ ...a, autore: socio(a.autore_id) }))),
     async creaAvviso(a) { soloAdmin(); db.avvisi.push({ id: uid(), ...a, autore_id: db.me, created_at: new Date().toISOString() }); save(); },
     async eliminaAvviso(id) { soloAdmin(); db.avvisi = db.avvisi.filter((a) => a.id !== id); save(); },
+
+    // ----- sondaggi (demo)
+    sondaggi() {
+      sondaggiDemo();
+      const io = meObj();
+      return wait(db.sondaggi.map((s) => {
+        const ris = db.risposte.filter((r) => r.sondaggio_id === s.id);
+        const visibili = ris.filter((r) => r.socio_id === db.me || s.visibilita === "pubblico" || (s.visibilita === "admin" && io.ruolo !== "socio"))
+          .map((r) => ({ ...r, socio: socio(r.socio_id) }));
+        const totali = s.opzioni.map((o) => {
+          const rr = ris.filter((r) => r.opzioni.includes(o.id));
+          return { sondaggio_id: s.id, opzione_id: o.id, voti: rr.length, quantita: rr.reduce((t, r) => t + (r.quantita || 0), 0), votanti: ris.length };
+        }).filter((t) => t.voti);
+        return { ...s, risposte: visibili, mia: ris.find((r) => r.socio_id === db.me) || null, totali };
+      }).sort((a, b) => b.created_at.localeCompare(a.created_at)));
+    },
+    async sondaggiDaVotare() {
+      sondaggiDemo();
+      return db.sondaggi.filter((s) => !s.chiuso && (!s.scadenza || new Date(s.scadenza) > new Date()) && !db.risposte.some((r) => r.sondaggio_id === s.id && r.socio_id === db.me)).length;
+    },
+    async salvaSondaggio({ id, opzioni, ...d }) {
+      soloAdmin(); sondaggiDemo();
+      const ops = opzioni.map((o, i) => ({ id: o.id || uid(), testo: o.testo, conta: o.conta !== false, ordine: i }));
+      if (id) Object.assign(db.sondaggi.find((s) => s.id === id), d, { opzioni: ops });
+      else db.sondaggi.push({ id: uid(), ...d, chiuso: false, creato_da: db.me, created_at: new Date().toISOString(), opzioni: ops });
+      save();
+    },
+    async chiudiSondaggio(id, chiuso) { soloAdmin(); db.sondaggi.find((s) => s.id === id).chiuso = chiuso; save(); },
+    async eliminaSondaggio(id) { soloAdmin(); db.sondaggi = db.sondaggi.filter((s) => s.id !== id); db.risposte = db.risposte.filter((r) => r.sondaggio_id !== id); save(); },
+    async vota(id, opzioni, quantita, note) {
+      const s = db.sondaggi.find((x) => x.id === id);
+      if (s.chiuso || (s.scadenza && new Date(s.scadenza) < new Date())) throw new Error("Il sondaggio è chiuso");
+      if (!opzioni.length) throw new Error("Scegli almeno un'opzione");
+      if (!s.multipla && opzioni.length > 1) throw new Error("Si può scegliere una sola opzione");
+      db.risposte = db.risposte.filter((r) => !(r.sondaggio_id === id && r.socio_id === db.me));
+      db.risposte.push({ sondaggio_id: id, socio_id: db.me, opzioni, quantita: s.chiede_quantita ? quantita : null, note: s.chiede_note ? (note || null) : null, updated_at: new Date().toISOString() });
+      save();
+    },
+    async ritiraVoto(id) { db.risposte = db.risposte.filter((r) => !(r.sondaggio_id === id && r.socio_id === db.me)); save(); },
 
     convenzioni: () => wait(db.convenzioni.filter((c) => c.attiva).sort((a, b) => a.negozio.localeCompare(b.negozio))),
     async salvaConvenzione(c) {

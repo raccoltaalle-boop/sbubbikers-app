@@ -150,6 +150,7 @@ function renderShell() {
   if (!tabs.some((t) => t.id === state.tab)) state.tab = "uscite";
   const t = { ...tabs.find((x) => x.id === state.tab) };
   if (t.id === "altro") t.titolo = ALTRO.find(([k]) => k === state.altro)[1];
+  if (t.id === "avvisi" && state.avv === "sondaggi") t.titolo = "Sondaggi";
   $app.innerHTML = `
     ${DEMO ? `<div class="demo-banner">Modalità demo: i dati restano su questo dispositivo · <button id="demo-reset">azzera</button></div>` : ""}
     <header class="topbar" id="topbar">
@@ -158,7 +159,7 @@ function renderShell() {
     </header>
     <main id="main"><div class="spinner"></div></main>
     ${state.tab === "uscite" ? `<button class="fab" id="fab"><span>+</span> Uscita</button>` : ""}
-    ${state.tab === "avvisi" && isAdmin() ? `<button class="fab" id="fab"><span>+</span> Avviso</button>` : ""}
+    ${state.tab === "avvisi" && isAdmin() ? `<button class="fab" id="fab"><span>+</span> ${state.avv === "sondaggi" ? "Sondaggio" : "Avviso"}</button>` : ""}
     ${state.tab === "altro" && state.altro === "sconti" && isAdmin() ? `<button class="fab" id="fab"><span>+</span> Convenzione</button>` : ""}
     ${state.tab === "gare" && isAdmin() ? `<button class="fab" id="fab"><span>+</span> Gara</button>` : ""}
     <nav class="tabbar"><div class="tabbar-inner">
@@ -169,7 +170,8 @@ function renderShell() {
   $app.querySelectorAll(".tab").forEach((b) => (b.onclick = () => { state.tab = b.dataset.tab; window.scrollTo(0, 0); renderShell(); }));
   document.getElementById("refresh").onclick = () => renderTab();
   const fab = document.getElementById("fab");
-  if (fab) fab.onclick = { uscite: sheetNuovaUscita, avvisi: sheetNuovoAvviso, altro: () => sheetConvenzione(), gare: () => sheetGara() }[state.tab];
+  if (fab) fab.onclick = { uscite: sheetNuovaUscita, avvisi: () => (state.avv === "sondaggi" ? sheetSondaggio() : sheetNuovoAvviso()), altro: () => sheetConvenzione(), gare: () => sheetGara() }[state.tab];
+  aggiornaBadgeSondaggi();
   const dr = document.getElementById("demo-reset");
   if (dr) dr.onclick = () => { api.reset(); location.reload(); };
   renderTab();
@@ -426,9 +428,30 @@ function sheetNuovaUscita() {
 }
 
 // ---------- AVVISI -----------------------------------------------------
+async function aggiornaBadgeSondaggi() {
+  try {
+    const n = await api.sondaggiDaVotare();
+    const ico = document.querySelector('.tab[data-tab="avvisi"] .ico');
+    if (!ico) return;
+    ico.querySelector(".tab-dot")?.remove();
+    if (n) ico.insertAdjacentHTML("beforeend", `<span class="tab-dot">${n}</span>`);
+    const sb = document.querySelector('[data-avv="sondaggi"] .seg-n');
+    if (sb) sb.textContent = n ? ` · ${n}` : "";
+  } catch { /* migrazione non ancora applicata o offline */ }
+}
+
 async function tabAvvisi(main) {
+  state.avv ??= "avvisi";
+  main.innerHTML = `<div class="seg" style="margin-bottom:8px">
+      <button data-avv="avvisi" aria-pressed="${state.avv === "avvisi"}">📣 Avvisi</button>
+      <button data-avv="sondaggi" aria-pressed="${state.avv === "sondaggi"}">🗳️ Sondaggi<span class="seg-n"></span></button>
+    </div><div id="avv-body"><div class="spinner"></div></div>`;
+  main.querySelectorAll("[data-avv]").forEach((b) => (b.onclick = () => { if (state.avv !== b.dataset.avv) { state.avv = b.dataset.avv; renderShell(); } }));
+  aggiornaBadgeSondaggi();
+  const body = main.querySelector("#avv-body");
+  if (state.avv === "sondaggi") return tabSondaggi(body);
   const avvisi = await api.avvisi();
-  main.innerHTML = avvisi.length ? avvisi.map((a) => `
+  body.innerHTML = avvisi.length ? avvisi.map((a) => `
     <article class="card">
       <div class="notice-date">${fmtData(a.created_at)}</div>
       <h3>${h(a.titolo)}</h3>
@@ -437,10 +460,247 @@ async function tabAvvisi(main) {
       ${isAdmin() ? `<div class="row-actions"><button class="link-btn" data-del="${a.id}">Elimina</button></div>` : ""}
     </article>`).join("")
     : `<div class="empty"><div class="big">📭</div><p>Nessun avviso, tutto tranquillo.</p></div>`;
-  main.querySelectorAll("[data-del]").forEach((b) => (b.onclick = async () => {
+  body.querySelectorAll("[data-del]").forEach((b) => (b.onclick = async () => {
     if (!(await dialogo({ testo: cfg.TELEGRAM_CHANNEL_URL ? "Eliminare l'avviso? Il bot prova a toglierlo anche da Telegram (possibile entro 48 ore)." : "Eliminare l'avviso?", ok: "Elimina", pericolo: true }))) return;
-    await prova(() => api.eliminaAvviso(b.dataset.del), "Avviso eliminato"); tabAvvisi(main);
+    await prova(() => api.eliminaAvviso(b.dataset.del), "Avviso eliminato"); renderTab();
   }));
+}
+
+// ---------- SONDAGGI ---------------------------------------------------
+const VISIBILITA = {
+  pubblico: "Tutti vedono chi ha risposto",
+  admin: "Nomi visibili solo agli admin",
+  segreto: "Voto segreto: solo i totali",
+};
+const sondChiuso = (s) => s.chiuso || (s.scadenza && new Date(s.scadenza) < new Date());
+const nomeCompleto = (x) => (x ? `${x.cognome} ${x.nome}` : "?");
+
+async function tabSondaggi(body) {
+  const lista = await api.sondaggi();
+  state.sondBozza ??= {};
+  const aperti = lista.filter((s) => !sondChiuso(s)).sort((a, b) => (a.scadenza || "9").localeCompare(b.scadenza || "9"));
+  const chiusi = lista.filter(sondChiuso);
+  body.innerHTML = !lista.length
+    ? `<div class="empty"><div class="big">🗳️</div><p>Nessun sondaggio per ora.${isAdmin() ? "<br>Creane uno con <b>+ Sondaggio</b>: cene, viaggi, scelte, votazioni." : ""}</p></div>`
+    : aperti.map(cardSondaggio).join("") +
+      (chiusi.length ? `<details class="chiusi"><summary>Sondaggi chiusi · ${chiusi.length}</summary>${chiusi.map(cardSondaggio).join("")}</details>` : "");
+  attivaSondaggi(body, lista);
+}
+
+function cardSondaggio(s) {
+  const chiuso = sondChiuso(s);
+  const b = state.sondBozza[s.id] || { opzioni: s.mia?.opzioni || [], quantita: s.mia?.quantita ?? 1, note: s.mia?.note || "" };
+  state.sondBozza[s.id] = b;
+  const votanti = s.totali[0]?.votanti || 0;
+  const voti = (o) => s.totali.find((t) => t.opzione_id === o.id)?.voti || 0;
+  const maxV = Math.max(1, ...s.opzioni.map(voti));
+  const persone = s.chiede_quantita ? s.totali.filter((t) => s.opzioni.find((o) => o.id === t.opzione_id)?.conta).reduce((a, t) => a + t.quantita, 0) : 0;
+  const nomi = s.visibilita !== "segreto" && (s.visibilita === "pubblico" || isAdmin());
+  const quando = chiuso ? "Chiuso" : s.scadenza ? `chiude ${new Date(s.scadenza).toLocaleString("it-IT", { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}` : "aperto";
+  const modificata = s.mia && (JSON.stringify([...b.opzioni].sort()) !== JSON.stringify([...s.mia.opzioni].sort()) || (s.chiede_quantita && b.quantita !== s.mia.quantita) || (s.chiede_note && (b.note || "") !== (s.mia.note || "")));
+  return `<article class="card poll ${chiuso ? "closed" : ""}" id="p-${s.id}">
+    <div class="notice-date">${s.tipo === "adesione" ? "Adesioni" : "Sondaggio"} · ${quando}${s.visibilita === "segreto" ? " · 🔒 segreto" : ""}</div>
+    <h3>${h(s.titolo)}</h3>
+    ${s.descrizione ? `<p class="note">${h(s.descrizione)}</p>` : ""}
+    ${s.multipla && !chiuso ? `<div class="meta">Puoi scegliere più risposte</div>` : ""}
+    <div class="popts">${s.opzioni.map((o) => {
+      const sel = b.opzioni.includes(o.id), n = voti(o);
+      return `<button class="popt" data-p="${s.id}" data-o="${o.id}" aria-pressed="${sel}" ${chiuso ? "disabled" : ""}>
+        <span class="popt-bar" style="width:${Math.round((n / maxV) * 100)}%"></span>
+        <span class="popt-box">${sel ? "✓" : ""}</span><span class="popt-t">${h(o.testo)}</span><span class="popt-n">${n || ""}</span></button>`;
+    }).join("")}</div>
+    ${!chiuso && s.chiede_quantita ? `<div class="pq"><span>${h(s.etichetta_quantita || "Quante persone?")}</span>
+      <div class="stepper"><button data-pq="${s.id}" data-d="-1" aria-label="Meno">−</button><b>${b.quantita}</b><button data-pq="${s.id}" data-d="1" aria-label="Più">+</button></div></div>` : ""}
+    ${!chiuso && s.chiede_note ? `<input class="input pn" data-pn="${s.id}" maxlength="300" placeholder="${h(s.etichetta_note || "Note")}" value="${h(b.note)}">` : ""}
+    ${!chiuso ? `<div class="pact">
+      ${s.mia && !modificata ? `<span class="pok">✓ Hai risposto</span><button class="link-btn" data-pr="${s.id}">Ritira</button>`
+        : `<button class="btn accent" data-pv="${s.id}" ${b.opzioni.length ? "" : "disabled"}>${s.mia ? "Aggiorna risposta" : "Invia risposta"}</button>${s.mia ? `<button class="link-btn" data-pa="${s.id}">Annulla modifiche</button>` : ""}`}
+    </div>` : s.mia ? `<div class="meta">La tua risposta: ${h(s.opzioni.filter((o) => s.mia.opzioni.includes(o.id)).map((o) => o.testo).join(", "))}${s.mia.quantita != null ? ` · ${s.mia.quantita}` : ""}</div>` : ""}
+    <div class="ptot">${votanti} ${votanti === 1 ? "risposta" : "risposte"}${s.chiede_quantita ? ` · <b>${persone} ${persone === 1 ? "persona" : "persone"}</b>` : ""}</div>
+    ${nomi && s.risposte.length ? `<details class="pnomi"><summary>Chi ha risposto</summary>${s.opzioni.map((o) => {
+      const rr = s.risposte.filter((r) => r.opzioni.includes(o.id)).sort((x, y) => nomeCompleto(x.socio).localeCompare(nomeCompleto(y.socio)));
+      return rr.length ? `<div class="pgr"><b>${h(o.testo)}</b> · ${rr.length}<ul>${rr.map((r) => `<li>${h(nomeCompleto(r.socio))}${r.quantita != null && s.chiede_quantita ? ` <span class="pqn">×${r.quantita}</span>` : ""}${r.note ? ` <i>— ${h(r.note)}</i>` : ""}</li>`).join("")}</ul></div>` : "";
+    }).join("")}</details>` : ""}
+    ${isAdmin() ? `<div class="padm">
+      <button class="btn ghost small" data-pcsv="${s.id}">⤓ Excel</button>
+      <button class="btn ghost small" data-pcopy="${s.id}">Copia elenco</button>
+      <button class="btn ghost small" data-pch="${s.id}">${s.chiuso ? "Riapri" : "Chiudi"}</button>
+      <button class="btn ghost small" data-pmod="${s.id}">Modifica</button>
+      <button class="btn danger small" data-pdel="${s.id}" aria-label="Elimina">✕</button>
+    </div>` : ""}
+  </article>`;
+}
+
+function attivaSondaggi(body, lista) {
+  const trova = (id) => lista.find((s) => s.id === id);
+  const ridisegna = (id) => { const el = body.querySelector(`#p-${CSS.escape(id)}`); if (el) { el.outerHTML = cardSondaggio(trova(id)); attivaSondaggi(body, lista); } };
+  const on = (sel, fn) => body.querySelectorAll(sel).forEach((el) => { if (!el.dataset.on) { el.dataset.on = 1; fn(el); } });
+  on("[data-o]", (el) => (el.onclick = () => {
+    const s = trova(el.dataset.p), b = state.sondBozza[s.id], o = el.dataset.o;
+    b.opzioni = s.multipla ? (b.opzioni.includes(o) ? b.opzioni.filter((x) => x !== o) : [...b.opzioni, o]) : (b.opzioni[0] === o && !s.mia ? [] : [o]);
+    ridisegna(s.id);
+  }));
+  on("[data-pq]", (el) => (el.onclick = () => {
+    const b = state.sondBozza[el.dataset.pq];
+    b.quantita = Math.min(99, Math.max(0, b.quantita + Number(el.dataset.d))); ridisegna(el.dataset.pq);
+  }));
+  on("[data-pn]", (el) => (el.oninput = () => {
+    // aggiorna solo i pulsanti, senza ridisegnare la scheda (il campo resta attivo)
+    const id = el.dataset.pn; state.sondBozza[id].note = el.value;
+    const card = body.querySelector(`#p-${CSS.escape(id)}`), t = document.createElement("div");
+    t.innerHTML = cardSondaggio(trova(id));
+    const nuova = t.querySelector(".pact"), vecchia = card?.querySelector(".pact");
+    if (nuova && vecchia && nuova.innerHTML !== vecchia.innerHTML) { vecchia.replaceWith(nuova); attivaSondaggi(body, lista); }
+  }));
+  on("[data-pv]", (el) => (el.onclick = async () => {
+    const s = trova(el.dataset.pv), b = state.sondBozza[s.id];
+    el.disabled = true;
+    try {
+      await prova(() => api.vota(s.id, b.opzioni, s.chiede_quantita ? b.quantita : null, s.chiede_note ? b.note : null), s.mia ? "Risposta aggiornata" : "Risposta inviata 👍");
+      delete state.sondBozza[s.id]; renderTab(); aggiornaBadgeSondaggi();
+    } catch { el.disabled = false; }
+  }));
+  on("[data-pa]", (el) => (el.onclick = () => { delete state.sondBozza[el.dataset.pa]; ridisegna(el.dataset.pa); }));
+  on("[data-pr]", (el) => (el.onclick = async () => {
+    if (!(await dialogo({ testo: "Ritirare la tua risposta?", ok: "Ritira", pericolo: true }))) return;
+    await prova(() => api.ritiraVoto(el.dataset.pr), "Risposta ritirata");
+    delete state.sondBozza[el.dataset.pr]; renderTab(); aggiornaBadgeSondaggi();
+  }));
+  on("[data-pch]", (el) => (el.onclick = async () => {
+    const s = trova(el.dataset.pch);
+    await prova(() => api.chiudiSondaggio(s.id, !s.chiuso), s.chiuso ? "Sondaggio riaperto" : "Sondaggio chiuso"); renderTab(); aggiornaBadgeSondaggi();
+  }));
+  on("[data-pmod]", (el) => (el.onclick = () => sheetSondaggio(trova(el.dataset.pmod))));
+  on("[data-pdel]", (el) => (el.onclick = async () => {
+    const s = trova(el.dataset.pdel);
+    if (!(await dialogo({ testo: `Eliminare "${s.titolo}" con tutte le risposte? Prima puoi scaricare i risultati con ⤓ Excel.`, ok: "Elimina", pericolo: true }))) return;
+    await prova(() => api.eliminaSondaggio(s.id), "Sondaggio eliminato"); renderTab(); aggiornaBadgeSondaggi();
+  }));
+  on("[data-pcsv]", (el) => (el.onclick = () => esportaSondaggio(trova(el.dataset.pcsv), "csv")));
+  on("[data-pcopy]", (el) => (el.onclick = () => esportaSondaggio(trova(el.dataset.pcopy), "testo")));
+}
+
+async function esportaSondaggio(s, formato) {
+  const nomi = s.visibilita !== "segreto";
+  const soci = nomi ? await api.soci().catch(() => []) : [];
+  const voti = (o) => s.totali.find((t) => t.opzione_id === o.id) || { voti: 0, quantita: 0 };
+  const persone = s.totali.filter((t) => s.opzioni.find((o) => o.id === t.opzione_id)?.conta).reduce((a, t) => a + t.quantita, 0);
+  const hanno = new Set(s.risposte.map((r) => r.socio_id));
+  const mancano = soci.filter((x) => x.attivo !== false && !hanno.has(x.id)).sort((a, b) => nomeCompleto(a).localeCompare(nomeCompleto(b)));
+  const testoOpz = (r) => s.opzioni.filter((o) => r.opzioni.includes(o.id)).map((o) => o.testo).join(", ");
+  const righe = [...s.risposte].sort((a, b) => {
+    const ia = s.opzioni.findIndex((o) => a.opzioni.includes(o.id)), ib = s.opzioni.findIndex((o) => b.opzioni.includes(o.id));
+    return ia - ib || nomeCompleto(a.socio).localeCompare(nomeCompleto(b.socio));
+  });
+  if (formato === "testo") {
+    let t = `🗳️ ${s.titolo}\n`;
+    for (const o of s.opzioni) {
+      const v = voti(o), rr = righe.filter((r) => r.opzioni.includes(o.id));
+      t += `\n*${o.testo}* (${v.voti}${s.chiede_quantita && o.conta ? ` · ${v.quantita} persone` : ""})\n`;
+      if (nomi) t += rr.map((r) => `- ${nomeCompleto(r.socio)}${s.chiede_quantita && r.quantita != null ? ` (${r.quantita})` : ""}${r.note ? ` — ${r.note}` : ""}`).join("\n") + (rr.length ? "\n" : "");
+    }
+    if (s.chiede_quantita) t += `\nTotale persone: ${persone}\n`;
+    if (nomi && mancano.length) t += `\nNon hanno ancora risposto (${mancano.length}): ${mancano.map(nomeCompleto).join(", ")}\n`;
+    return condividiTesto(t.trim(), s.titolo);
+  }
+  const q = (v) => `"${String(v ?? "").replace(/"/g, '""')}"`;
+  const col = ["Cognome", "Nome", "Risposta", ...(s.chiede_quantita ? [s.etichetta_quantita || "Quantità"] : []), ...(s.chiede_note ? [s.etichetta_note || "Note"] : []), "Data risposta"];
+  const out = [[s.titolo], [`Esportato il ${new Date().toLocaleString("it-IT")}`], []];
+  if (nomi) {
+    out.push(col);
+    for (const r of righe) out.push([r.socio?.cognome, r.socio?.nome, testoOpz(r), ...(s.chiede_quantita ? [r.quantita ?? ""] : []), ...(s.chiede_note ? [r.note || ""] : []),
+      new Date(r.updated_at).toLocaleString("it-IT")]);
+    out.push([]);
+  }
+  out.push(["Riepilogo"], ["Risposta", "Voti", ...(s.chiede_quantita ? ["Persone"] : [])]);
+  for (const o of s.opzioni) { const v = voti(o); out.push([o.testo, v.voti, ...(s.chiede_quantita ? [o.conta ? v.quantita : ""] : [])]); }
+  out.push(["Totale risposte", s.totali[0]?.votanti || 0, ...(s.chiede_quantita ? [persone] : [])]);
+  if (nomi && mancano.length) { out.push([], [`Non hanno risposto (${mancano.length})`]); for (const m of mancano) out.push([m.cognome, m.nome]); }
+  const csv = "\ufeff" + out.map((r) => r.map(q).join(";")).join("\r\n");
+  const nome = `${s.titolo.replace(/[^\p{L}\p{N}]+/gu, "_").replace(/^_|_$/g, "").slice(0, 40) || "sondaggio"}.csv`;
+  const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
+  const file = new File([blob], nome, { type: "text/csv" });
+  if (navigator.canShare?.({ files: [file] }) && /iphone|ipad|android/i.test(navigator.userAgent)) {
+    try { await navigator.share({ files: [file], title: s.titolo }); return; } catch (e) { if (e.name === "AbortError") return; }
+  }
+  const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = nome;
+  document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+  toast("File scaricato: si apre con Excel");
+}
+
+function sheetSondaggio(s = null) {
+  const nuovo = !s;
+  const ADES = { opzioni: [{ testo: "Ci sono", conta: true }, { testo: "Forse", conta: false }, { testo: "Non vengo", conta: false }],
+    chiede_quantita: true, etichetta_quantita: "Quante persone (te compreso)?", chiede_note: true, etichetta_note: "Note (allergie, menù…)" };
+  const d = s ? { ...s, opzioni: s.opzioni.map((o) => ({ ...o })) } : { tipo: "adesione", multipla: false, visibilita: "pubblico", ...structuredClone(ADES) };
+  const votiOpz = (id) => s?.totali.find((t) => t.opzione_id === id)?.voti || 0;
+  const scad = d.scadenza ? new Date(new Date(d.scadenza).getTime() - new Date().getTimezoneOffset() * 6e4).toISOString().slice(0, 16) : "";
+  openSheet(nuovo ? "Nuovo sondaggio" : "Modifica sondaggio", `
+    <form id="f-son">
+      ${nuovo ? `<div class="field"><span class="lbl">Tipo</span><div class="choice" id="so-tipo">
+        <button type="button" class="chip" data-v="adesione" aria-pressed="true">🙋 Adesione (cena, viaggio…)</button>
+        <button type="button" class="chip" data-v="scelta" aria-pressed="false">🗳️ Scelta / votazione</button></div></div>` : ""}
+      <div class="field"><label for="so-tit">Domanda / titolo</label><input class="input" id="so-tit" required maxlength="120" value="${h(d.titolo)}" placeholder="Cena sociale di Natale"></div>
+      <div class="field"><label for="so-desc">Dettagli <span class="opt">(facolt.)</span></label><textarea class="input" id="so-desc" rows="3" maxlength="2000" placeholder="Dove, quando, quanto costa…">${h(d.descrizione)}</textarea></div>
+      <div class="field"><span class="lbl">Risposte possibili</span><div id="so-opz"></div>
+        <button type="button" class="link-btn" id="so-add">+ Aggiungi risposta</button></div>
+      <label class="check" id="so-multi-w"><input type="checkbox" id="so-multi" ${d.multipla ? "checked" : ""}> Si possono scegliere più risposte</label>
+      <label class="check"><input type="checkbox" id="so-q" ${d.chiede_quantita ? "checked" : ""}> Chiedi un numero (es. quante persone)</label>
+      <input class="input so-sub" id="so-ql" maxlength="80" value="${h(d.etichetta_quantita || "Quante persone (te compreso)?")}">
+      <label class="check"><input type="checkbox" id="so-n" ${d.chiede_note ? "checked" : ""}> Chiedi una nota (es. allergie, menù)</label>
+      <input class="input so-sub" id="so-nl" maxlength="80" value="${h(d.etichetta_note || "Note (allergie, menù…)")}">
+      <div class="grid2" style="margin-top:12px">
+        <div class="field"><label for="so-scad">Scadenza <span class="opt">(facolt.)</span></label><input class="input" type="datetime-local" id="so-scad" value="${scad}"></div>
+        <div class="field"><label for="so-vis">Chi vede i nomi</label><select class="input" id="so-vis">${Object.entries(VISIBILITA).map(([k, l]) => `<option value="${k}" ${d.visibilita === k ? "selected" : ""}>${l}</option>`).join("")}</select></div>
+      </div>
+      <div class="error" id="err"></div>
+      <button class="btn accent block" id="so-save">${nuovo ? "Pubblica sondaggio" : "Salva modifiche"}</button>
+    </form>`, (root) => {
+    const $ = (q) => root.querySelector(q);
+    const leggi = () => { root.querySelectorAll("[data-oi]").forEach((i) => (d.opzioni[i.dataset.oi].testo = i.value)); };
+    const drawOpz = () => {
+      $("#so-opz").innerHTML = d.opzioni.map((o, i) => `<div class="so-row"><input class="input" data-oi="${i}" maxlength="120" value="${h(o.testo)}" placeholder="Risposta ${i + 1}">
+        ${d.opzioni.length > 2 ? `<button type="button" class="icon-btn" data-ox="${i}" aria-label="Togli">✕</button>` : ""}</div>`).join("");
+      root.querySelectorAll("[data-ox]").forEach((b) => (b.onclick = async () => {
+        leggi(); const o = d.opzioni[b.dataset.ox];
+        if (o.id && votiOpz(o.id) && !(await dialogo({ testo: `"${o.testo}" ha già ${votiOpz(o.id)} voti: togliendola quei voti non contano più. Procedere?`, ok: "Togli", pericolo: true }))) return;
+        d.opzioni.splice(b.dataset.ox, 1); drawOpz();
+      }));
+    };
+    const sync = () => {
+      $("#so-multi-w").style.display = d.tipo === "scelta" ? "" : "none";
+      $("#so-ql").style.display = $("#so-q").checked ? "" : "none";
+      $("#so-nl").style.display = $("#so-n").checked ? "" : "none";
+    };
+    drawOpz(); sync();
+    $("#so-q").onchange = sync; $("#so-n").onchange = sync;
+    $("#so-add").onclick = () => { leggi(); if (d.opzioni.length < 20) d.opzioni.push({ testo: "", conta: true }); drawOpz(); root.querySelector(`[data-oi="${d.opzioni.length - 1}"]`)?.focus(); };
+    root.querySelectorAll("#so-tipo .chip").forEach((b) => (b.onclick = () => {
+      d.tipo = b.dataset.v;
+      root.querySelectorAll("#so-tipo .chip").forEach((x) => x.setAttribute("aria-pressed", x === b));
+      const p = d.tipo === "adesione" ? structuredClone(ADES) : { opzioni: [{ testo: "", conta: true }, { testo: "", conta: true }], chiede_quantita: false, chiede_note: false };
+      d.opzioni = p.opzioni; $("#so-q").checked = p.chiede_quantita; $("#so-n").checked = p.chiede_note;
+      drawOpz(); sync();
+    }));
+    $("#f-son").onsubmit = async (e) => {
+      e.preventDefault(); leggi();
+      const opzioni = d.opzioni.map((o) => ({ ...o, testo: o.testo.trim() })).filter((o) => o.testo);
+      if (opzioni.length < 2) return ($("#err").textContent = "Servono almeno due risposte possibili");
+      const v = $("#so-scad").value;
+      $("#so-save").disabled = true;
+      try {
+        await prova(() => api.salvaSondaggio({
+          ...(s ? { id: s.id } : {}), titolo: $("#so-tit").value.trim(), descrizione: $("#so-desc").value.trim() || null,
+          tipo: d.tipo, multipla: d.tipo === "scelta" && $("#so-multi").checked,
+          chiede_quantita: $("#so-q").checked, etichetta_quantita: $("#so-ql").value.trim() || null,
+          chiede_note: $("#so-n").checked, etichetta_note: $("#so-nl").value.trim() || null,
+          visibilita: $("#so-vis").value, scadenza: v ? new Date(v).toISOString() : null,
+          opzioni: opzioni.map((o) => ({ id: o.id, testo: o.testo, conta: o.conta !== false })),
+        }), nuovo ? "Sondaggio pubblicato 🗳️" : "Sondaggio aggiornato");
+        closeSheet(); renderTab(); aggiornaBadgeSondaggi();
+      } catch { $("#so-save").disabled = false; }
+    };
+  });
 }
 
 function sheetNuovoAvviso() {
