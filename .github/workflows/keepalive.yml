@@ -1,18 +1,30 @@
 # Il piano gratuito di Supabase mette in pausa i progetti dopo 7 giorni senza attività.
-# Questo job "tocca" il database ogni 3 giorni. Richiede due secrets del repository:
-# SUPABASE_URL e SUPABASE_ANON_KEY (Settings → Secrets and variables → Actions).
+# Questo job "tocca" il database ogni 2 giorni.
+# URL e chiave pubblicabile vengono letti da web/js/config.js (sono già pubblici);
+# se esistono i secrets SUPABASE_URL / SUPABASE_ANON_KEY hanno la precedenza.
 name: Tieni sveglio Supabase
 on:
-  schedule: [{ cron: "17 6 */3 * *" }]
+  schedule: [{ cron: "17 6 */2 * *" }]
   workflow_dispatch:
 jobs:
   ping:
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v4
+        with: { sparse-checkout: web/js/config.js, sparse-checkout-cone-mode: false }
       - name: Ping
         env:
-          URL: ${{ secrets.SUPABASE_URL }}
-          KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+          S_URL: ${{ secrets.SUPABASE_URL }}
+          S_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
         run: |
-          code=$(curl -s -o /dev/null -w "%{http_code}" -X POST "$URL/rest/v1/rpc/ping" -H "apikey: $KEY" -H "Content-Type: application/json" -d "{}")
-          echo "HTTP $code"; test "$code" = "200"
+          URL="${S_URL:-$(grep -oP 'SUPABASE_URL:\s*"\K[^"]+' web/js/config.js)}"
+          KEY="${S_KEY:-$(grep -oP 'SUPABASE_ANON_KEY:\s*"\K[^"]+' web/js/config.js)}"
+          test -n "$URL" && test -n "$KEY" || { echo "URL o chiave mancanti"; exit 1; }
+          for i in 1 2 3; do
+            code=$(curl -s -o /dev/null -w "%{http_code}" -X POST "$URL/rest/v1/rpc/ping" \
+              -H "apikey: $KEY" -H "Content-Type: application/json" -d "{}")
+            echo "Tentativo $i: HTTP $code"
+            [ "$code" = "200" ] && exit 0
+            sleep 20
+          done
+          exit 1
