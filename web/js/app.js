@@ -1291,6 +1291,12 @@ async function tabGare(main) {
 }
 
 function attivaGare(main, gare) {
+  state.gAperte ??= new Set();
+  main.querySelectorAll("[data-gopen]").forEach((c) => (c.onclick = (e) => {
+    if (e.target.closest("button, a")) return;
+    c.classList.toggle("open");
+    c.classList.contains("open") ? state.gAperte.add(c.dataset.gopen) : state.gAperte.delete(c.dataset.gopen);
+  }));
   main.querySelectorAll("[data-gv]").forEach((b) => (b.onclick = () => { state.gVista = b.dataset.gv; window.scrollTo(0, 0); tabGare(main); }));
   main.querySelectorAll("[data-ad]").forEach((b) => (b.onclick = async () => {
     b.disabled = true;
@@ -1332,28 +1338,31 @@ function cardGara(g, d, dettaglio = false) {
   const persone = [...vanno, ...interessati];
   const txt = [vanno.length && `${vanno.length} ${vanno.length === 1 ? "ci va" : "ci vanno"}`, interessati.length && `${interessati.length} interessat${interessati.length === 1 ? "o" : "i"}`].filter(Boolean).join(" · ");
   const link = safeUrl(g.link);
-  const luogo = [g.localita && `${h(g.localita)}${g.provincia ? ` (${h(g.provincia)})` : ""}`, g.circuito && h(g.circuito)].filter(Boolean).join(" · ");
-  return `<article class="race">
+  const loc = g.localita ? `${g.localita}${g.provincia ? ` (${g.provincia})` : ""}` : "";
+  const sotto = [CAT_GARE[g.categoria]?.ico, [g.tipo || CAT_GARE[g.categoria]?.lbl, loc].filter(Boolean).join(" · ")].filter(Boolean).join(" ");
+  const aperta = state.gAperte?.has(g.id + (dettaglio ? "|d" : ""));
+  const stato = mio === "vado" ? `<span class="rmio vado">✓ Ci vai</span>` : mio === "interessa" ? `<span class="rmio">★</span>` : "";
+  return `<article class="race compact ${aperta ? "open" : ""}" data-gopen="${g.id}${dettaglio ? "|d" : ""}">
     <div class="rdate"><b>${String(d.getDate()).padStart(2, "0")}</b><span>${h(d.toLocaleDateString("it-IT", { weekday: "short" }))}</span></div>
-    <div><span class="gtype g-${h(g.categoria)}">${h(g.tipo || CAT_GARE[g.categoria]?.lbl)}</span>
+    <div class="rmain">
       <div class="rname">${h(g.nome)}</div>
-      ${luogo ? `<div class="rmeta">📍 ${luogo}</div>` : ""}
-      ${g.note ? `<p class="note" style="margin-top:6px">${h(g.note)}</p>` : ""}
-      ${link ? `<a class="src" href="${link}" target="_blank" rel="noopener">Dettagli e iscrizioni: ${h(nomeSito(g.link))} ↗</a>` : ""}
+      <div class="rmeta">${h(sotto)}</div>
     </div>
-    ${dettaglio ? `<div class="chi-va">
-      <div><b>🙋 Ci vanno (${vanno.length}):</b> ${vanno.map((p) => h(`${p.nome} ${p.cognome}`)).join(", ")}</div>
-      ${interessati.length ? `<div class="meta">🤔 Interessati: ${interessati.map((p) => h(`${p.nome} ${p.cognome}`)).join(", ")}</div>` : ""}
-    </div>` : ""}
-    <div class="racefoot">
-      <div class="people">${persone.slice(0, 4).map((p) => `<span class="avatar" ${p.stato === "interessa" ? 'style="background:var(--muted)"' : ""} title="${h(p.nome)} ${h(p.cognome)}">${h(iniziali(p))}</span>`).join("")}
-        <span class="people-txt">${txt || "Nessuno ancora"}</span></div>
-      <div class="row-actions" style="margin:0;flex-wrap:nowrap">
+    <div class="rside">${stato}${vanno.length ? `<span class="rcount" title="${h(txt)}">🙋 ${vanno.length}</span>` : ""}<span class="rchev">⌄</span></div>
+    <div class="rdet">
+      ${g.circuito ? `<div class="rmeta">🏆 ${h(g.circuito)}</div>` : ""}
+      ${g.note ? `<p class="note">${h(g.note)}</p>` : ""}
+      ${link ? `<a class="src" href="${link}" target="_blank" rel="noopener">Dettagli e iscrizioni: ${h(nomeSito(g.link))} ↗</a>` : ""}
+      ${persone.length ? `<div class="chi-va">
+        ${vanno.length ? `<div><b>🙋 Ci vanno (${vanno.length}):</b> ${vanno.map((p) => h(`${p.nome} ${p.cognome}`)).join(", ")}</div>` : ""}
+        ${interessati.length ? `<div class="meta">🤔 Interessati: ${interessati.map((p) => h(`${p.nome} ${p.cognome}`)).join(", ")}</div>` : ""}
+      </div>` : `<div class="meta">Nessuno ancora: sii il primo!</div>`}
+      <div class="row-actions" style="margin:8px 0 0">
         <button class="btn small ${mio === "interessa" ? "going" : "ghost"}" data-ad="${g.id}|interessa">${mio === "interessa" ? "✓ " : ""}Mi interessa</button>
         <button class="btn small ${mio === "vado" ? "going" : "accent"}" data-ad="${g.id}|vado">${mio === "vado" ? "✓ Ci vado" : dettaglio ? "Mi aggrego" : "Ci vado"}</button>
       </div>
+      ${isAdmin() ? `<div class="row-actions" style="margin:6px 0 0"><button class="link-btn" data-gmod="${g.id}">Modifica</button><button class="link-btn" data-gdel="${g.id}">Elimina</button></div>` : ""}
     </div>
-    ${isAdmin() ? `<div class="row-actions" style="grid-column:1/-1;margin-top:0"><button class="link-btn" data-gmod="${g.id}">Modifica</button><button class="link-btn" data-gdel="${g.id}">Elimina</button></div>` : ""}
   </article>`;
 }
 

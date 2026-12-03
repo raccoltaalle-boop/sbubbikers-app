@@ -432,3 +432,22 @@ details.chiusi > summary { cursor: pointer; font: 700 18px/1.2 var(--display); t
 .so-row { display: flex; gap: 6px; margin-bottom: 6px; }
 .so-row .input { flex: 1; }
 .so-sub { margin: 2px 0 8px 28px; width: calc(100% - 28px); }
+
+/* ---------- gare compatte ---------- */
+.race.compact { grid-template-columns: 44px minmax(0, 1fr) auto; gap: 10px; padding: 9px 12px; margin: 7px 0; align-items: center; cursor: pointer; }
+.race.compact .rdate { padding: 4px 0; border-radius: 10px; }
+.race.compact .rdate b { font-size: 20px; }
+.race.compact .rdate span { font-size: 10px; }
+.race.compact .rname { font-size: 16px; margin: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.race.compact .rmain > .rmeta { font-size: 13px; margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.race.compact .rside { display: flex; align-items: center; gap: 6px; }
+.rcount { font: 700 13px/1 var(--body); background: var(--accent-soft); color: var(--accent); padding: 4px 7px; border-radius: 999px; white-space: nowrap; }
+.rmio { font: 700 12px/1 var(--body); color: var(--muted); white-space: nowrap; }
+.rmio.vado { color: var(--ok); }
+.rchev { color: var(--muted); transition: transform .2s; }
+.race.compact .rdet { display: none; grid-column: 1 / -1; border-top: 1px solid var(--line); padding-top: 8px; }
+.race.compact.open .rdet { display: block; }
+.race.compact.open .rchev { transform: rotate(180deg); }
+.race.compact.open .rname { white-space: normal; }
+.race.compact .rdet .note { margin: 4px 0; }
+.race.compact .rdet .chi-va { margin-top: 6px; }
