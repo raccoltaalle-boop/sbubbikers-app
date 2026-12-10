@@ -1421,7 +1421,9 @@ const eventoDiRichiesta = (r) => (r.gara_id
   ? { tipo: "g", id: r.gara_id, nome: r.gara?.nome || "Gara", data: r.gara?.data, link: r.gara?.link }
   : { tipo: "c", id: r.circuito_id, nome: r.circuito?.nome || "Circuito", data: null, link: r.circuito?.link });
 const richiestaAttiva = (tipo, id) => state.iscr?.mie.find((r) => (tipo === "g" ? r.gara_id : r.circuito_id) === id && ["richiesta", "iscritto"].includes(r.stato));
-const circuitoDiGara = (g) => g.circuito && state.iscr?.circuiti.find((c) => c.nome.trim().toLowerCase() === g.circuito.trim().toLowerCase());
+// una gara può far parte di più circuiti: nel campo "Circuito" i nomi sono separati da " · "
+const circuitiDiGara = (g) => (g.circuito || "").split(/\s+·\s+/).map((n) => n.trim().toLowerCase()).filter(Boolean)
+  .map((n) => state.iscr?.circuiti.find((c) => c.nome.trim().toLowerCase() === n)).filter(Boolean);
 
 function quoteDi(tipo, id) {
   return (state.iscr?.quote || []).filter((q) => (tipo === "g" ? q.gara_id : q.circuito_id) === id)
@@ -1454,8 +1456,7 @@ function bloccoIscrizione(g) {
   const q = infoQuote("g", g.id);
   const mia = richiestaAttiva("g", g.id);
   const cnt = state.iscr.conteggi.find((c) => c.gara_id === g.id);
-  const circ = circuitoDiGara(g);
-  const miaCirc = circ && richiestaAttiva("c", circ.id);
+  const circs = circuitiDiGara(g);
   const puoQuote = puo("gare") || puo("iscrizioni");
   return `<div class="iscr">
     <div class="iscr-h">Iscrizione tramite la squadra</div>
@@ -1468,8 +1469,9 @@ function bloccoIscrizione(g) {
         <button class="btn ghost small" data-vediiscr>${mia.stato === "iscritto" && !mia.pagato ? "Dati per il bonifico" : "Dettagli"}</button></div>`
       : q.chiuse ? `<div class="meta" style="margin-top:6px">Le iscrizioni tramite la squadra sono chiuse.</div>`
       : `<button class="btn accent block" style="margin-top:8px" data-iscr="g|${g.id}">🙋 Chiedi l'iscrizione</button>`}
-    ${circ ? (miaCirc ? `<div class="meta" style="margin-top:8px">🏆 Circuito ${h(circ.nome)}: <b>${STATI_ISCR[miaCirc.stato].lbl.toLowerCase()}</b></div>`
-      : `<button class="link-btn" style="margin-top:10px" data-iscr="c|${circ.id}">🏆 Iscrivimi al circuito completo (${h(circ.nome)})</button>`) : ""}
+    ${circs.map((circ) => { const miaCirc = richiestaAttiva("c", circ.id); return miaCirc
+      ? `<div class="meta" style="margin-top:8px">🏆 Circuito ${h(circ.nome)}: <b>${STATI_ISCR[miaCirc.stato].lbl.toLowerCase()}</b></div>`
+      : `<div><button class="link-btn" style="margin-top:10px" data-iscr="c|${circ.id}">🏆 Iscrivimi al circuito completo (${h(circ.nome)})</button></div>`; }).join("")}
     ${puoQuote ? `<div><button class="link-btn" style="margin-top:10px" data-quote="g|${g.id}">💶 ${q.lista.length ? "Modifica" : "Inserisci"} le quote di iscrizione</button></div>` : ""}
   </div>`;
 }
@@ -1655,7 +1657,7 @@ async function vistaGestioneIscrizioni(main, seg, tutte) {
       ${chiuse.map((r) => riga(r, `<button class="btn ghost small" data-elimr="${r.id}" aria-label="Elimina">✕</button>`)).join("")}</div></details>` : ""}
     <div class="section-title">Circuiti · ${state.iscr.circuiti.length}</div>
     <div class="card">
-      <p class="hint" style="margin-top:0">Per i circuiti con un'unica iscrizione per tutte le tappe. Le gare del calendario con lo stesso nome nel campo "Circuito" mostrano il pulsante "Iscrivimi al circuito completo".</p>
+      <p class="hint" style="margin-top:0">Per i circuiti con un'unica iscrizione per tutte le tappe. Le gare del calendario con questo nome nel campo "Circuito" mostrano il pulsante "Iscrivimi al circuito completo". Se una gara fa parte di più circuiti, separa i nomi con " · ".</p>
       <button class="btn accent block" id="b-circ">+ Aggiungi un circuito</button>
       ${state.iscr.circuiti.map((c) => `<div class="list-item"><div class="grow"><div class="name">${h(c.nome)}</div>
         <div class="meta">${[c.categoria && CAT_GARE[c.categoria]?.lbl, c.stagione].filter(Boolean).map(h).join(" · ") || "&nbsp;"}</div></div>
