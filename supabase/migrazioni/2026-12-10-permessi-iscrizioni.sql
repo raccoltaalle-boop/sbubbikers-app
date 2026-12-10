@@ -358,3 +358,7 @@ grant execute on function public.annulla_richiesta_iscrizione(uuid) to authentic
 grant execute on function public.segnala_bonifico(uuid) to authenticated;
 grant execute on function public.conteggio_iscrizioni() to authenticated;
 grant execute on function public.mio_link_calendario(boolean) to authenticated;
+
+-- la funzione "iscrizioni-calendario" legge con la chiave di servizio
+grant select on public.calendario_token, public.richieste_iscrizione, public.gare, public.circuiti,
+  public.quote_iscrizione, public.soci, public.permessi to service_role;
