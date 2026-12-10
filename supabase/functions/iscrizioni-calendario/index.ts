@@ -18,6 +18,11 @@ type Quota = { scadenza: string | null; importo: number };
 type Richiesta = { id: string; gara_id: string | null; circuito_id: string | null; created_at: string;
   socio: { nome: string; cognome: string } | null };
 
+// chiave di servizio: nuove chiavi (sb_secret_…) oppure la vecchia service_role
+function chiaveServizio() {
+  try { const k = JSON.parse(Deno.env.get("SUPABASE_SECRET_KEYS") ?? "{}").default; if (k) return k; } catch { /* ignora */ }
+  return Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
+}
 const pad = (n: number) => String(n).padStart(2, "0");
 const ymd = (d: Date) => `${d.getUTCFullYear()}${pad(d.getUTCMonth() + 1)}${pad(d.getUTCDate())}`;
 const giorno = (s: string) => new Date(s + "T00:00:00Z");
@@ -40,7 +45,7 @@ Deno.serve(async (req) => {
   const token = new URL(req.url).searchParams.get("t") || "";
   if (!/^[a-f0-9]{64}$/.test(token)) return new Response("Link non valido", { status: 404 });
 
-  const sb = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, { auth: { persistSession: false } });
+  const sb = createClient(Deno.env.get("SUPABASE_URL")!, chiaveServizio(), { auth: { persistSession: false } });
 
   // chi è il gestore e ha ancora il permesso?
   const { data: tok } = await sb.from("calendario_token").select("socio_id, socio:soci(attivo, ruolo, permessi!permessi_socio_id_fkey(modulo))").eq("token", token).maybeSingle();
