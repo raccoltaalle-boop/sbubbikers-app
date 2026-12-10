@@ -1294,6 +1294,7 @@ async function tabGare(main) {
     <div class="chips" style="padding-top:0">
       ${regioni.map((r) => `<button class="chip" data-gr="${h(r)}" aria-pressed="${state.gReg === r}">${h(r)} <small>· ${perReg(r)}</small></button>`).join("")}
       <button class="chip" data-gr="" aria-pressed="${!state.gReg}">Tutta Italia <small>· ${perCat.length}</small></button></div>`;
+  html += stripCircuiti();
 
   if (!lista.length) {
     const dove = [state.gCat && `di ${CAT_GARE[state.gCat].lbl}`, state.gReg && `in ${state.gReg}`].filter(Boolean).join(" ");
@@ -1311,6 +1312,7 @@ async function tabGare(main) {
   attivaGare(main, gare);
   main.querySelectorAll("[data-gc]").forEach((b) => (b.onclick = () => { state.gCat = b.dataset.gc || null; tabGare(main); }));
   main.querySelectorAll("[data-gr]").forEach((b) => (b.onclick = () => { state.gReg = b.dataset.gr || null; tabGare(main); }));
+  main.querySelectorAll("[data-circv]").forEach((b) => (b.onclick = () => sheetCircuitoDettaglio(b.dataset.circv, () => tabGare(main))));
 }
 
 function attivaGare(main, gare) {
@@ -1469,11 +1471,55 @@ function bloccoIscrizione(g) {
         <button class="btn ghost small" data-vediiscr>${mia.stato === "iscritto" && !mia.pagato ? "Dati per il bonifico" : "Dettagli"}</button></div>`
       : q.chiuse ? `<div class="meta" style="margin-top:6px">Le iscrizioni tramite la squadra sono chiuse.</div>`
       : `<button class="btn accent block" style="margin-top:8px" data-iscr="g|${g.id}">🙋 Chiedi l'iscrizione</button>`}
-    ${circs.map((circ) => { const miaCirc = richiestaAttiva("c", circ.id); return miaCirc
-      ? `<div class="meta" style="margin-top:8px">🏆 Circuito ${h(circ.nome)}: <b>${STATI_ISCR[miaCirc.stato].lbl.toLowerCase()}</b></div>`
-      : `<div><button class="link-btn" style="margin-top:10px" data-iscr="c|${circ.id}">🏆 Iscrivimi al circuito completo (${h(circ.nome)})</button></div>`; }).join("")}
+    ${circs.map((circ) => { const miaCirc = richiestaAttiva("c", circ.id);
+      return miaCirc ? `<div class="meta" style="margin-top:8px">🏆 Abbonamento ${h(circ.nome)}: <b>${STATI_ISCR[miaCirc.stato].lbl.toLowerCase()}</b></div>` : ""; }).join("")}
     ${puoQuote ? `<div><button class="link-btn" style="margin-top:10px" data-quote="g|${g.id}">💶 ${q.lista.length ? "Modifica" : "Inserisci"} le quote di iscrizione</button></div>` : ""}
   </div>`;
+}
+
+// Circuiti: ci si abbona dalla scheda del circuito, non dalla singola gara
+function stripCircuiti() {
+  const circ = (state.iscr?.circuiti || []).filter((c) => !state.gCat || !c.categoria || c.categoria === state.gCat);
+  if (!circ.length) return "";
+  return `<div class="section-title" style="margin-top:6px">🏆 Circuiti · abbonamenti</div>
+    <div class="circ-strip">${circ.map((c) => {
+      const tappe = (state.gare || []).filter((g) => circuitiDiGara(g).some((x) => x.id === c.id)).length;
+      const q = infoQuote("c", c.id), mia = richiestaAttiva("c", c.id);
+      return `<button type="button" class="circ-card" data-circv="${c.id}">
+        <span class="circ-nome">${h(c.nome)}</span>
+        <span class="meta">${c.categoria ? `${CAT_GARE[c.categoria].ico} ` : ""}${tappe} tapp${tappe === 1 ? "a" : "e"}${c.stagione ? ` · ${h(c.stagione)}` : ""}</span>
+        ${mia ? `<span class="status ${STATI_ISCR[mia.stato].cls}">${STATI_ISCR[mia.stato].ico} ${STATI_ISCR[mia.stato].lbl}</span>`
+          : q.att ? `<span class="circ-q">${euro2(q.att.importo)}${q.entroSocio ? ` <small>entro il ${ggMm(q.entroSocio)}</small>` : ""}</span>` : q.chiuse ? `<span class="meta">Abbonamenti chiusi</span>` : ""}
+      </button>`;
+    }).join("")}</div>`;
+}
+
+function sheetCircuitoDettaglio(id, dopo) {
+  const c = state.iscr?.circuiti.find((x) => x.id === id);
+  if (!c) return;
+  const tappe = (state.gare || []).filter((g) => circuitiDiGara(g).some((x) => x.id === id));
+  const q = infoQuote("c", id), mia = richiestaAttiva("c", id), link = safeUrl(c.link);
+  openSheet(c.nome, `
+    <p class="meta" style="margin-top:-6px">${c.categoria ? `${CAT_GARE[c.categoria].ico} ${CAT_GARE[c.categoria].lbl} · ` : ""}${c.stagione ? `stagione ${h(c.stagione)} · ` : ""}${tappe.length} tappe in calendario</p>
+    <div class="iscr" style="border-top:0;margin-top:0;padding-top:0">
+      <div class="iscr-h">Abbonamento al circuito</div>
+      ${q.lista.length ? `<div class="q-list">${q.lista.map((x) => `<div class="q-row ${x === q.att ? "on" : ""} ${q.att && q.lista.indexOf(x) < q.lista.indexOf(q.att) ? "off" : ""}">
+        <span>${x.scadenza ? `fino al ${ggMm(x.scadenza)}` : "ultimo scaglione"}${x === q.att ? " <small>quota attuale</small>" : ""}</span><b>${euro2(x.importo)}</b></div>`).join("")}</div>` : `<p class="meta">Quote non ancora inserite.</p>`}
+      ${!mia && q.att && q.entroSocio ? `<div class="q-avviso">⏰ Richiedi entro <b>${h(giornoEsteso(q.entroSocio))}</b> per ${euro2(q.att.importo)}.${q.succ ? ` Dopo, ${euro2(q.succ.importo)}.` : ""}</div>` : ""}
+      ${c.note ? `<p class="hint">${h(c.note)}</p>` : ""}
+      ${mia ? `<div class="row-actions" style="align-items:center"><span class="status ${STATI_ISCR[mia.stato].cls}">${STATI_ISCR[mia.stato].ico} ${STATI_ISCR[mia.stato].lbl}</span><button class="btn ghost small" data-vediiscr>Dettagli</button></div>`
+        : q.chiuse ? `<p class="meta">Gli abbonamenti tramite la squadra sono chiusi.</p>`
+        : `<button class="btn accent block" data-iscr="c|${c.id}">🏆 Iscrivimi al circuito completo</button>`}
+      ${link ? `<p style="text-align:center;margin:10px 0 0"><a href="${link}" target="_blank" rel="noopener">Pagina del circuito ↗</a></p>` : ""}
+      ${puo("gare") || puo("iscrizioni") ? `<div style="text-align:center"><button class="link-btn" style="margin-top:8px" data-quote="c|${c.id}">💶 Quote dell'abbonamento</button></div>` : ""}
+    </div>
+    <div class="section-title">Tappe</div>
+    <div class="card">${tappe.length ? tappe.map((g) => `<div class="list-item"><div class="grow"><div class="name">${h(g.nome)}</div>
+      <div class="meta">${h(new Date(g.data + "T12:00:00").toLocaleDateString("it-IT", { weekday: "short", day: "numeric", month: "short" }))}${g.localita ? ` · ${h(g.localita)}${g.provincia ? ` (${h(g.provincia)})` : ""}` : ""}</div></div></div>`).join("")
+      : `<p class="meta" style="margin:0">Nessuna tappa nel calendario.</p>`}</div>
+    <p class="hint">Per iscriverti a una sola tappa, aprila nel calendario e tocca <b>Chiedi l'iscrizione</b>.</p>`, (root) => {
+    attivaIscrizioni(root, () => { closeSheet(); dopo(); });
+  });
 }
 
 function attivaIscrizioni(root, dopo) {
