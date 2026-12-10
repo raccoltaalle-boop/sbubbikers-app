@@ -46,6 +46,12 @@ const ls = {
 const linkInvito = (codice) => `${(cfg.APP_URL || location.origin).replace(/\/$/, "")}/?i=${codice}`;
 const isAdmin = () => ["admin", "superadmin"].includes(api.me?.ruolo);
 const isSuper = () => api.me?.ruolo === "superadmin";
+// moduli che un socio può gestire senza essere admin (gli admin gestiscono tutto)
+const MODULI = {
+  avvisi: "Avvisi", sondaggi: "Sondaggi", convenzioni: "Convenzioni", divise: "Divise",
+  gare: "Calendario gare", iscrizioni: "Iscrizioni alle gare", luoghi: "Luoghi di partenza",
+};
+const puo = (m) => isAdmin() || (api.me?.permessi || []).includes(m);
 const TAG_RUOLO = { admin: '<span class="tag admin">admin</span>', superadmin: '<span class="tag super">superadmin</span>' };
 const registraAccesso = () => { try { api.registraAccesso?.().catch(() => {}); } catch {} };
 
@@ -159,9 +165,9 @@ function renderShell() {
     </header>
     <main id="main"><div class="spinner"></div></main>
     ${state.tab === "uscite" ? `<button class="fab" id="fab"><span>+</span> Uscita</button>` : ""}
-    ${state.tab === "avvisi" && isAdmin() ? `<button class="fab" id="fab"><span>+</span> ${state.avv === "sondaggi" ? "Sondaggio" : "Avviso"}</button>` : ""}
-    ${state.tab === "altro" && state.altro === "sconti" && isAdmin() ? `<button class="fab" id="fab"><span>+</span> Convenzione</button>` : ""}
-    ${state.tab === "gare" && isAdmin() ? `<button class="fab" id="fab"><span>+</span> Gara</button>` : ""}
+    ${state.tab === "avvisi" && puo(state.avv === "sondaggi" ? "sondaggi" : "avvisi") ? `<button class="fab" id="fab"><span>+</span> ${state.avv === "sondaggi" ? "Sondaggio" : "Avviso"}</button>` : ""}
+    ${state.tab === "altro" && state.altro === "sconti" && puo("convenzioni") ? `<button class="fab" id="fab"><span>+</span> Convenzione</button>` : ""}
+    ${state.tab === "gare" && puo("gare") ? `<button class="fab" id="fab"><span>+</span> Gara</button>` : ""}
     <nav class="tabbar"><div class="tabbar-inner">
       ${tabs.map((x) => `<button class="tab" data-tab="${x.id}" ${x.id === state.tab ? 'aria-current="page"' : ""}>
         <span class="ico">${x.ico}</span><span class="lbl">${x.lbl}</span></button>`).join("")}
@@ -457,7 +463,7 @@ async function tabAvvisi(main) {
       <h3>${h(a.titolo)}</h3>
       <p class="note" style="margin-top:4px">${h(a.testo)}</p>
       <div class="meta">${a.autore ? "— " + h(a.autore.nome) + " " + h(a.autore.cognome) : ""}</div>
-      ${isAdmin() ? `<div class="row-actions"><button class="link-btn" data-del="${a.id}">Elimina</button></div>` : ""}
+      ${puo("avvisi") ? `<div class="row-actions"><button class="link-btn" data-del="${a.id}">Elimina</button></div>` : ""}
     </article>`).join("")
     : `<div class="empty"><div class="big">📭</div><p>Nessun avviso, tutto tranquillo.</p></div>`;
   body.querySelectorAll("[data-del]").forEach((b) => (b.onclick = async () => {
@@ -481,7 +487,7 @@ async function tabSondaggi(body) {
   const aperti = lista.filter((s) => !sondChiuso(s)).sort((a, b) => (a.scadenza || "9").localeCompare(b.scadenza || "9"));
   const chiusi = lista.filter(sondChiuso);
   body.innerHTML = !lista.length
-    ? `<div class="empty"><div class="big">🗳️</div><p>Nessun sondaggio per ora.${isAdmin() ? "<br>Creane uno con <b>+ Sondaggio</b>: cene, viaggi, scelte, votazioni." : ""}</p></div>`
+    ? `<div class="empty"><div class="big">🗳️</div><p>Nessun sondaggio per ora.${puo("sondaggi") ? "<br>Creane uno con <b>+ Sondaggio</b>: cene, viaggi, scelte, votazioni." : ""}</p></div>`
     : aperti.map(cardSondaggio).join("") +
       (chiusi.length ? `<details class="chiusi"><summary>Sondaggi chiusi · ${chiusi.length}</summary>${chiusi.map(cardSondaggio).join("")}</details>` : "");
   attivaSondaggi(body, lista);
@@ -495,7 +501,7 @@ function cardSondaggio(s) {
   const voti = (o) => s.totali.find((t) => t.opzione_id === o.id)?.voti || 0;
   const maxV = Math.max(1, ...s.opzioni.map(voti));
   const persone = s.chiede_quantita ? s.totali.filter((t) => s.opzioni.find((o) => o.id === t.opzione_id)?.conta).reduce((a, t) => a + t.quantita, 0) : 0;
-  const nomi = s.visibilita !== "segreto" && (s.visibilita === "pubblico" || isAdmin());
+  const nomi = s.visibilita !== "segreto" && (s.visibilita === "pubblico" || puo("sondaggi"));
   const quando = chiuso ? "Chiuso" : s.scadenza ? `chiude ${new Date(s.scadenza).toLocaleString("it-IT", { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}` : "aperto";
   const modificata = s.mia && (JSON.stringify([...b.opzioni].sort()) !== JSON.stringify([...s.mia.opzioni].sort()) || (s.chiede_quantita && b.quantita !== s.mia.quantita) || (s.chiede_note && (b.note || "") !== (s.mia.note || "")));
   return `<article class="card poll ${chiuso ? "closed" : ""}" id="p-${s.id}">
@@ -521,7 +527,7 @@ function cardSondaggio(s) {
       const rr = s.risposte.filter((r) => r.opzioni.includes(o.id)).sort((x, y) => nomeCompleto(x.socio).localeCompare(nomeCompleto(y.socio)));
       return rr.length ? `<div class="pgr"><b>${h(o.testo)}</b> · ${rr.length}<ul>${rr.map((r) => `<li>${h(nomeCompleto(r.socio))}${r.quantita != null && s.chiede_quantita ? ` <span class="pqn">×${r.quantita}</span>` : ""}${r.note ? ` <i>— ${h(r.note)}</i>` : ""}</li>`).join("")}</ul></div>` : "";
     }).join("")}</details>` : ""}
-    ${isAdmin() ? `<div class="padm">
+    ${puo("sondaggi") ? `<div class="padm">
       <button class="btn ghost small" data-pcsv="${s.id}">⤓ Excel</button>
       <button class="btn ghost small" data-pcopy="${s.id}">Copia elenco</button>
       <button class="btn ghost small" data-pch="${s.id}">${s.chiuso ? "Riapri" : "Chiudi"}</button>
@@ -742,7 +748,7 @@ async function tabConvenzioni(main) {
           ${link ? `<p class="meta">🔗 <a href="${link}" target="_blank" rel="noopener">Sito</a></p>` : ""}
           ${c.scadenza ? `<p class="meta">${scaduta ? "Scaduta il" : "Valida fino al"} ${fmtData(c.scadenza)}</p>` : ""}</div>
         ${c.come_ottenerlo ? `<div class="how">💡 ${h(c.come_ottenerlo)}</div>` : ""}
-        ${isAdmin() ? `<div class="row-actions" style="grid-column:1/-1"><button class="btn ghost small" data-edit="${c.id}">Modifica</button><button class="btn danger small" data-del="${c.id}">Elimina</button></div>` : ""}
+        ${puo("convenzioni") ? `<div class="row-actions" style="grid-column:1/-1"><button class="btn ghost small" data-edit="${c.id}">Modifica</button><button class="btn danger small" data-del="${c.id}">Elimina</button></div>` : ""}
       </article>`;
     }).join("") : `<div class="empty"><div class="big">🏷️</div><p>${q ? "Nessun risultato." : "Ancora nessuna convenzione."}</p></div>`;
     main.querySelectorAll("[data-edit]").forEach((b) => (b.onclick = () => sheetConvenzione(conv.find((c) => c.id === b.dataset.edit))));
@@ -838,13 +844,13 @@ function infoDisponibilita(c) {
 
 async function tabDivise(main) {
   state.divisa = state.divisa || "catalogo";
-  const [capi, mie, annullate] = await Promise.all([api.divise(), api.miePrenotazioni(), isAdmin() && api.annullate ? api.annullate().catch(() => []) : []]);
+  const [capi, mie, annullate] = await Promise.all([api.divise(), api.miePrenotazioni(), puo("divise") && api.annullate ? api.annullate().catch(() => []) : []]);
   const attive = mie.filter((p) => !["consegnata", "annullata"].includes(p.stato)).length;
   const ordineAperto = capi.filter((c) => c.modalita === "ordine" && c.scadenza && new Date(c.scadenza) > new Date())
     .sort((a, b) => a.scadenza.localeCompare(b.scadenza))[0];
   const giorni = ordineAperto ? Math.ceil((new Date(ordineAperto.scadenza) - new Date()) / 864e5) : 0;
 
-  const seg = [["catalogo", "Catalogo"], ["mie", `Le mie${attive ? ` · ${attive}` : ""}`], ...(isAdmin() ? [["gestione", `Gestione${annullate.length ? ` ⚠️${annullate.length}` : ""}`]] : [])];
+  const seg = [["catalogo", "Catalogo"], ["mie", `Le mie${attive ? ` · ${attive}` : ""}`], ...(puo("divise") ? [["gestione", `Gestione${annullate.length ? ` ⚠️${annullate.length}` : ""}`]] : [])];
   main.innerHTML = `
     ${ordineAperto ? `<div class="order-banner"><div class="ob-num">${giorni}</div>
       <div><b>Ordine collettivo aperto</b><br><span>${giorni === 1 ? "giorno" : "giorni"} alla chiusura · ${new Date(ordineAperto.scadenza).toLocaleDateString("it-IT", { day: "numeric", month: "long" })}</span></div></div>` : ""}
@@ -869,7 +875,7 @@ async function tabDivise(main) {
               <div class="prod-row"><span class="prod-price">${euro(c.prezzo)}</span><span class="avail ${inf.cls}">${inf.txt}</span></div></div>
           </button>`;
         }).join("")}</div>`;
-    }).join("") || `<div class="empty"><div class="big">👕</div><p>Il catalogo è ancora vuoto.${isAdmin() ? "<br>Aggiungi il primo capo da <b>Gestione</b>." : ""}</p></div>`;
+    }).join("") || `<div class="empty"><div class="big">👕</div><p>Il catalogo è ancora vuoto.${puo("divise") ? "<br>Aggiungi il primo capo da <b>Gestione</b>." : ""}</p></div>`;
     body.querySelectorAll("[data-capo]").forEach((b) => (b.onclick = () => sheetCapo(capi.find((c) => c.id === b.dataset.capo), () => tabDivise(main))));
   }
 
@@ -1249,13 +1255,30 @@ const REGIONI = ["Emilia-Romagna", "Abruzzo", "Basilicata", "Calabria", "Campani
 const nomeSito = (u) => { try { return new URL(u).hostname.replace(/^www\./, ""); } catch { return "fonte"; } };
 
 async function tabGare(main) {
-  const gare = await api.gare();
+  const gestore = puo("iscrizioni") && typeof api.tutteRichieste === "function";
+  const [gare, iscr, imp, tutte] = await Promise.all([
+    api.gare(),
+    api.datiIscrizioni ? api.datiIscrizioni().catch(() => null) : null,
+    api.impostazioni ? api.impostazioni().catch(() => ({})) : {},
+    gestore ? api.tutteRichieste().catch(() => null) : null,
+  ]);
+  state.iscr = iscr; state.imp = imp || {}; state.gare = gare;
   state.gCat = state.gCat || null; state.gReg = state.gReg || null; state.gVista = state.gVista || "calendario";
+  if (!iscr && ["mie", "gestione"].includes(state.gVista)) state.gVista = "calendario";
+  if (state.gVista === "gestione" && !tutte) state.gVista = "calendario";
   const conSquadra = gare.filter((g) => g.adesioni.some((a) => a.stato === "vado"));
+  const mieAttive = iscr ? iscr.mie.filter((r) => ["richiesta", "iscritto"].includes(r.stato) && !(r.stato === "iscritto" && r.pagato)).length : 0;
+  const daGestire = tutte ? tutte.filter((r) => r.stato === "richiesta" || r.annullamento_richiesto || (r.stato === "iscritto" && r.bonifico_dichiarato_at && !r.pagato)).length : 0;
   const seg = `<div class="seg" style="margin-bottom:8px">
     <button data-gv="calendario" aria-pressed="${state.gVista === "calendario"}">Calendario</button>
-    <button data-gv="squadra" aria-pressed="${state.gVista === "squadra"}">🙋 Chi partecipa?${conSquadra.length ? ` · ${conSquadra.length}` : ""}</button></div>`;
+    <button data-gv="squadra" aria-pressed="${state.gVista === "squadra"}">🙋 ${iscr ? "Chi va" : "Chi partecipa?"}${conSquadra.length ? ` · ${conSquadra.length}` : ""}</button>
+    ${iscr ? `<button data-gv="mie" aria-pressed="${state.gVista === "mie"}">Iscrizioni${mieAttive ? ` · ${mieAttive}` : ""}</button>` : ""}
+    ${tutte ? `<button data-gv="gestione" aria-pressed="${state.gVista === "gestione"}">Gestione${daGestire ? ` <span class="seg-dot">${daGestire}</span>` : ""}</button>` : ""}</div>`;
+  const fab = document.getElementById("fab");
+  if (fab) fab.style.display = ["mie", "gestione"].includes(state.gVista) ? "none" : "";
   if (state.gVista === "squadra") return vistaSquadra(main, gare, conSquadra, seg);
+  if (state.gVista === "mie") return vistaMieIscrizioni(main, seg);
+  if (state.gVista === "gestione") return vistaGestioneIscrizioni(main, seg, tutte);
   const conta = (c) => gare.filter((g) => g.categoria === c).length;
   const perCat = gare.filter((g) => !state.gCat || g.categoria === state.gCat);
   // Emilia-Romagna sempre per prima (anche senza gare), poi le altre regioni presenti in ordine alfabetico
@@ -1274,7 +1297,7 @@ async function tabGare(main) {
 
   if (!lista.length) {
     const dove = [state.gCat && `di ${CAT_GARE[state.gCat].lbl}`, state.gReg && `in ${state.gReg}`].filter(Boolean).join(" ");
-    html += `<div class="empty"><div class="big">🏁</div><p><b>Nessuna gara ${dove} in calendario.</b>${isAdmin() ? "<br>Aggiungila con il pulsante + Gara." : ""}</p></div>`;
+    html += `<div class="empty"><div class="big">🏁</div><p><b>Nessuna gara ${dove} in calendario.</b>${puo("gare") ? "<br>Aggiungila con il pulsante + Gara." : ""}</p></div>`;
   } else {
     let mese = null;
     for (const g of lista) {
@@ -1308,6 +1331,7 @@ function attivaGare(main, gare) {
     tabGare(main);
   }));
   main.querySelectorAll("[data-gmod]").forEach((b) => (b.onclick = () => sheetGara(gare.find((x) => x.id === b.dataset.gmod))));
+  attivaIscrizioni(main, () => tabGare(main));
   main.querySelectorAll("[data-gdel]").forEach((b) => (b.onclick = async () => {
     if (!(await dialogo({ testo: "Eliminare questa gara dal calendario?", ok: "Elimina", pericolo: true }))) return;
     await prova(() => api.eliminaGara(b.dataset.gdel), "Gara eliminata"); tabGare(main);
@@ -1341,7 +1365,9 @@ function cardGara(g, d, dettaglio = false) {
   const loc = g.localita ? `${g.localita}${g.provincia ? ` (${g.provincia})` : ""}` : "";
   const sotto = [CAT_GARE[g.categoria]?.ico, [g.tipo || CAT_GARE[g.categoria]?.lbl, loc].filter(Boolean).join(" · ")].filter(Boolean).join(" ");
   const aperta = state.gAperte?.has(g.id + (dettaglio ? "|d" : ""));
-  const stato = mio === "vado" ? `<span class="rmio vado">✓ Ci vai</span>` : mio === "interessa" ? `<span class="rmio">★</span>` : "";
+  const miaIscr = richiestaAttiva("g", g.id);
+  const stato = (miaIscr ? `<span class="rmio ${miaIscr.stato === "iscritto" ? "vado" : ""}" title="${miaIscr.stato === "iscritto" ? "Sei iscritto" : "Iscrizione richiesta"}">${miaIscr.stato === "iscritto" ? "✓ Iscritto" : "📝"}</span>` : "") +
+    (mio === "vado" ? `<span class="rmio vado">✓ Ci vai</span>` : mio === "interessa" ? `<span class="rmio">★</span>` : "");
   return `<article class="race compact ${aperta ? "open" : ""}" data-gopen="${g.id}${dettaglio ? "|d" : ""}">
     <div class="rdate"><b>${String(d.getDate()).padStart(2, "0")}</b><span>${h(d.toLocaleDateString("it-IT", { weekday: "short" }))}</span></div>
     <div class="rmain">
@@ -1361,9 +1387,443 @@ function cardGara(g, d, dettaglio = false) {
         <button class="btn small ${mio === "interessa" ? "going" : "ghost"}" data-ad="${g.id}|interessa">${mio === "interessa" ? "✓ " : ""}Mi interessa</button>
         <button class="btn small ${mio === "vado" ? "going" : "accent"}" data-ad="${g.id}|vado">${mio === "vado" ? "✓ Ci vado" : dettaglio ? "Mi aggrego" : "Ci vado"}</button>
       </div>
-      ${isAdmin() ? `<div class="row-actions" style="margin:6px 0 0"><button class="link-btn" data-gmod="${g.id}">Modifica</button><button class="link-btn" data-gdel="${g.id}">Elimina</button></div>` : ""}
+      ${bloccoIscrizione(g)}
+      ${puo("gare") ? `<div class="row-actions" style="margin:6px 0 0"><button class="link-btn" data-gmod="${g.id}">Modifica</button><button class="link-btn" data-gdel="${g.id}">Elimina</button></div>` : ""}
     </div>
   </article>`;
+}
+
+// ---------- ISCRIZIONI ALLE GARE (richieste dei soci) ---------------------
+const isoGiorno = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+const oggiISO = () => isoGiorno(new Date());
+const spostaGiorni = (iso, n) => { const d = new Date(iso + "T12:00:00"); d.setDate(d.getDate() + n); return isoGiorno(d); };
+const ggMm = (iso) => new Date(iso + "T12:00:00").toLocaleDateString("it-IT", { day: "2-digit", month: "2-digit" });
+const giornoEsteso = (iso) => new Date(iso + "T12:00:00").toLocaleDateString("it-IT", { weekday: "long", day: "2-digit", month: "2-digit" });
+const euro2 = (n) => Number(n).toLocaleString("it-IT", { style: "currency", currency: "EUR", minimumFractionDigits: Number(n) % 1 ? 2 : 0, maximumFractionDigits: 2 });
+const ibanSpazi = (s) => String(s || "").replace(/\s+/g, "").replace(/(.{4})/g, "$1 ").trim();
+const STATI_ISCR = {
+  richiesta: { lbl: "Richiesta inviata", ico: "⏳", cls: "st-wait" },
+  iscritto: { lbl: "Iscritto", ico: "✓", cls: "st-ok" },
+  rifiutata: { lbl: "Non iscritto", ico: "✕", cls: "st-off" },
+  annullata: { lbl: "Annullata", ico: "✕", cls: "st-off" },
+};
+
+// un "evento" a cui ci si iscrive: una gara oppure un circuito
+function eventoDa(tipo, id) {
+  if (tipo === "g") {
+    const g = state.gare?.find((x) => x.id === id);
+    return g && { tipo, id, nome: g.nome, data: g.data, link: g.link, gara_id: id, circuito_id: null };
+  }
+  const c = state.iscr?.circuiti.find((x) => x.id === id);
+  return c && { tipo, id, nome: c.nome, data: null, link: c.link, gara_id: null, circuito_id: id, stagione: c.stagione };
+}
+const eventoDiRichiesta = (r) => (r.gara_id
+  ? { tipo: "g", id: r.gara_id, nome: r.gara?.nome || "Gara", data: r.gara?.data, link: r.gara?.link }
+  : { tipo: "c", id: r.circuito_id, nome: r.circuito?.nome || "Circuito", data: null, link: r.circuito?.link });
+const richiestaAttiva = (tipo, id) => state.iscr?.mie.find((r) => (tipo === "g" ? r.gara_id : r.circuito_id) === id && ["richiesta", "iscritto"].includes(r.stato));
+const circuitoDiGara = (g) => g.circuito && state.iscr?.circuiti.find((c) => c.nome.trim().toLowerCase() === g.circuito.trim().toLowerCase());
+
+function quoteDi(tipo, id) {
+  return (state.iscr?.quote || []).filter((q) => (tipo === "g" ? q.gara_id : q.circuito_id) === id)
+    .sort((a, b) => (a.scadenza || "9999").localeCompare(b.scadenza || "9999"));
+}
+// Scaglione valido per chi chiede oggi (con il margine di giorni) e per chi iscrive (fino alla scadenza vera)
+function infoQuote(tipo, id) {
+  const lista = quoteDi(tipo, id);
+  const marg = Number(state.imp?.margine_giorni ?? 2) || 0;
+  const oggi = oggiISO();
+  const att = lista.find((q) => !q.scadenza || spostaGiorni(q.scadenza, -marg) >= oggi) || null;
+  const succ = att ? lista[lista.indexOf(att) + 1] || null : null;
+  return {
+    lista, att, succ, chiuse: lista.length > 0 && !att,
+    entroSocio: att?.scadenza ? spostaGiorni(att.scadenza, -marg) : null,
+    entroIscr: att?.scadenza ? spostaGiorni(att.scadenza, -1) : null,
+  };
+}
+// per chi gestisce: scaglione ancora acquistabile oggi (fino al giorno di scadenza compreso)
+function scadenzaGestore(tipo, id) {
+  const lista = quoteDi(tipo, id), oggi = oggiISO();
+  const att = lista.find((q) => !q.scadenza || q.scadenza >= oggi) || null;
+  const succ = att ? lista[lista.indexOf(att) + 1] || null : null;
+  const entro = att?.scadenza ? (spostaGiorni(att.scadenza, -1) < oggi ? oggi : spostaGiorni(att.scadenza, -1)) : null;
+  return { att, succ, entro };
+}
+
+function bloccoIscrizione(g) {
+  if (!state.iscr) return "";
+  const q = infoQuote("g", g.id);
+  const mia = richiestaAttiva("g", g.id);
+  const cnt = state.iscr.conteggi.find((c) => c.gara_id === g.id);
+  const circ = circuitoDiGara(g);
+  const miaCirc = circ && richiestaAttiva("c", circ.id);
+  const puoQuote = puo("gare") || puo("iscrizioni");
+  return `<div class="iscr">
+    <div class="iscr-h">Iscrizione tramite la squadra</div>
+    ${q.lista.length ? `<div class="q-list">${q.lista.map((x) => `<div class="q-row ${x === q.att ? "on" : ""} ${q.att && q.lista.indexOf(x) < q.lista.indexOf(q.att) ? "off" : ""}">
+        <span>${x.scadenza ? `fino al ${ggMm(x.scadenza)}` : "ultimo scaglione / sul posto"}${x === q.att ? ' <small>quota attuale</small>' : ""}</span><b>${euro2(x.importo)}</b></div>`).join("")}
+      <div class="meta" style="margin-top:4px">Più le spese di iscrizione del sito dell'organizzatore.</div></div>` : ""}
+    ${!mia && q.att && q.entroSocio ? `<div class="q-avviso">⏰ Richiedi entro <b>${h(giornoEsteso(q.entroSocio))}</b> per la quota di ${euro2(q.att.importo)}.${q.succ ? ` Dopo, ${euro2(q.succ.importo)}.` : ""}</div>` : ""}
+    ${cnt?.iscritti ? `<div class="meta">🏁 Sbubbikers iscritti: <b>${cnt.iscritti}</b>${cnt.richieste ? ` · ${cnt.richieste} in attesa` : ""}</div>` : cnt?.richieste ? `<div class="meta">📝 Richieste in attesa: ${cnt.richieste}</div>` : ""}
+    ${mia ? `<div class="row-actions" style="align-items:center;margin-top:6px"><span class="status ${STATI_ISCR[mia.stato].cls}">${STATI_ISCR[mia.stato].ico} ${STATI_ISCR[mia.stato].lbl}</span>
+        <button class="btn ghost small" data-vediiscr>${mia.stato === "iscritto" && !mia.pagato ? "Dati per il bonifico" : "Dettagli"}</button></div>`
+      : q.chiuse ? `<div class="meta" style="margin-top:6px">Le iscrizioni tramite la squadra sono chiuse.</div>`
+      : `<button class="btn accent block" style="margin-top:8px" data-iscr="g|${g.id}">🙋 Chiedi l'iscrizione</button>`}
+    ${circ ? (miaCirc ? `<div class="meta" style="margin-top:8px">🏆 Circuito ${h(circ.nome)}: <b>${STATI_ISCR[miaCirc.stato].lbl.toLowerCase()}</b></div>`
+      : `<button class="link-btn" style="margin-top:10px" data-iscr="c|${circ.id}">🏆 Iscrivimi al circuito completo (${h(circ.nome)})</button>`) : ""}
+    ${puoQuote ? `<div><button class="link-btn" style="margin-top:10px" data-quote="g|${g.id}">💶 ${q.lista.length ? "Modifica" : "Inserisci"} le quote di iscrizione</button></div>` : ""}
+  </div>`;
+}
+
+function attivaIscrizioni(root, dopo) {
+  root.querySelectorAll("[data-iscr]").forEach((b) => (b.onclick = () => { const [t, id] = b.dataset.iscr.split("|"); sheetRichiestaIscrizione(eventoDa(t, id), dopo); }));
+  root.querySelectorAll("[data-quote]").forEach((b) => (b.onclick = () => { const [t, id] = b.dataset.quote.split("|"); sheetQuote(eventoDa(t, id), dopo); }));
+  root.querySelectorAll("[data-vediiscr]").forEach((b) => (b.onclick = () => { state.gVista = "mie"; window.scrollTo(0, 0); dopo(); }));
+}
+
+function testoQuotaPrevista(ev) {
+  const q = infoQuote(ev.tipo, ev.id);
+  if (!q.att) return "Te la comunica chi gestisce le iscrizioni, <b>più le spese di iscrizione</b>.";
+  return `<b>${euro2(q.att.importo)} + spese di iscrizione</b>${q.entroIscr ? `, se l'iscrizione viene fatta entro il ${ggMm(q.entroIscr)}` : ""}.`;
+}
+
+function sheetRichiestaIscrizione(ev, dopo) {
+  if (!ev) return toast("Evento non trovato, aggiorna la pagina");
+  const testo = state.imp?.testo_conferma_iscrizione || "Confermo di richiedere l'iscrizione a questo evento. Sarà mio obbligo annullare la richiesta in caso di problemi e provvederò al pagamento della quota dovuta mediante bonifico.";
+  openSheet("Richiesta di iscrizione", `
+    <p class="iscr-ev"><b>${h(ev.nome)}</b><br><span class="meta">${ev.data ? h(new Date(ev.data + "T12:00:00").toLocaleDateString("it-IT", { weekday: "long", day: "numeric", month: "long", year: "numeric" })) : `Circuito${ev.stagione ? ` · stagione ${h(ev.stagione)}` : ""} · un'unica iscrizione per tutto il circuito`}</span></p>
+    <div class="q-box"><div class="meta">QUOTA PREVISTA</div><div>${testoQuotaPrevista(ev)}</div>
+      <div class="hint">L'importo esatto da bonificare te lo comunica chi gestisce le iscrizioni quando ti iscrive.</div></div>
+    <div class="field"><label for="i-nota">Note per chi ti iscrive <span class="opt">(facolt., es. percorso lungo o corto)</span></label>
+      <input class="input" id="i-nota" maxlength="300"></div>
+    <label class="check conferma"><input type="checkbox" id="i-ok"><span>${h(testo)}</span></label>
+    <div class="error" id="err"></div>
+    <div class="grid2"><button class="btn ghost" id="i-no">Annulla</button><button class="btn accent" id="i-si" disabled>Conferma richiesta</button></div>
+    <p class="hint" style="text-align:center">Il pulsante si attiva dopo aver messo la spunta.</p>`, (root) => {
+    const ok = root.querySelector("#i-ok"), si = root.querySelector("#i-si");
+    ok.onchange = () => { si.disabled = !ok.checked; };
+    root.querySelector("#i-no").onclick = closeSheet;
+    si.onclick = async () => {
+      if (!ok.checked) return;
+      si.disabled = true;
+      try {
+        await api.richiediIscrizione({ gara_id: ev.gara_id, circuito_id: ev.circuito_id, nota: root.querySelector("#i-nota").value });
+        toast("Richiesta inviata 🙋"); closeSheet(); state.gVista = "mie"; window.scrollTo(0, 0); dopo();
+      } catch (e) { root.querySelector("#err").textContent = e.message || e; si.disabled = false; }
+    };
+  });
+}
+
+// ----- le mie iscrizioni
+function rigaCopia(lbl, mostra, valore) {
+  return `<div class="pay-row"><div class="grow"><span class="pay-lbl">${lbl}</span><span class="pay-val">${h(mostra)}</span></div>
+    <button class="btn ghost small copy" data-copy="${h(valore)}" aria-label="Copia ${h(lbl)}">Copia</button></div>`;
+}
+function causaleIscrizione(r) {
+  return `Iscrizione ${api.me.cognome} ${api.me.nome} a ${eventoDiRichiesta(r).nome}`.replace(/\s+/g, " ").slice(0, 140);
+}
+function boxPagamento(r) {
+  const iban = String(state.imp?.iban || "").replace(/\s+/g, ""), int = state.imp?.intestatario || "";
+  if (!iban) return `<p class="meta">Importo da bonificare: <b>${euro2(r.importo)}</b>. Chiedi i dati per il bonifico a chi gestisce le iscrizioni.</p>`;
+  const caus = causaleIscrizione(r);
+  const tutto = `Importo: ${euro2(r.importo)}\nIntestato a: ${int}\nIBAN: ${iban}\nCausale: ${caus}`;
+  return `<div class="pay">
+    ${rigaCopia("Importo", euro2(r.importo), Number(r.importo).toFixed(2).replace(".", ","))}
+    ${rigaCopia("Intestato a", int, int)}
+    ${rigaCopia("IBAN", ibanSpazi(iban), iban)}
+    ${rigaCopia("Causale", caus, caus)}
+    <button class="link-btn copy" data-copy="${h(tutto)}" style="margin-top:8px">Copia tutti i dati</button>
+  </div>
+  <div class="warnbox">⚠️ L'IBAN della società è solo questo. Se ricevi un IBAN diverso via messaggio o email, non pagare e avvisa il presidente.</div>`;
+}
+
+async function vistaMieIscrizioni(main, seg) {
+  const mie = state.iscr.mie;
+  const attive = mie.filter((r) => ["richiesta", "iscritto"].includes(r.stato));
+  const altre = mie.filter((r) => !["richiesta", "iscritto"].includes(r.stato));
+  const card = (r) => {
+    const ev = eventoDiRichiesta(r), st = STATI_ISCR[r.stato];
+    let corpo = "";
+    if (r.stato === "richiesta") {
+      corpo = `<p class="meta">Richiesta il ${fmtData(r.created_at)}${r.quota_prevista != null ? ` · quota prevista ${euro2(r.quota_prevista)} + spese` : ""}${r.nota_socio ? ` · nota: ${h(r.nota_socio)}` : ""}</p>
+        <p class="hint">Quando verrai iscritto, qui compariranno l'importo e i dati per il bonifico.</p>
+        <button class="link-btn" data-annr="${r.id}">Annulla la richiesta</button>`;
+    } else if (r.stato === "iscritto") {
+      corpo = r.pagato
+        ? `<p class="meta">Quota ${euro2(r.importo)} · <b>pagamento ricevuto ✅</b></p>`
+        : boxPagamento(r) + (r.bonifico_dichiarato_at
+          ? `<p class="meta" style="margin-top:10px">Bonifico segnalato il ${fmtData(r.bonifico_dichiarato_at)}: in attesa di verifica.</p>`
+          : `<button class="btn accent block" style="margin-top:12px" data-bonif="${r.id}">Ho fatto il bonifico</button>`);
+      corpo += r.annullamento_richiesto
+        ? `<p class="meta" style="margin-top:8px">Annullamento richiesto: in attesa di risposta.</p>`
+        : `<div style="text-align:center;margin-top:10px"><button class="link-btn" data-annr="${r.id}">Chiedi l'annullamento</button></div>`;
+    } else if (r.stato === "rifiutata" && r.nota_admin) {
+      corpo = `<p class="meta">Motivo: ${h(r.nota_admin)}</p>`;
+    }
+    return `<article class="card iscr-card ${["annullata", "rifiutata"].includes(r.stato) ? "is-off" : ""}">
+      <div class="name">${h(ev.nome)}</div>
+      <div class="meta">${ev.data ? h(new Date(ev.data + "T12:00:00").toLocaleDateString("it-IT", { weekday: "short", day: "numeric", month: "long" })) : "Circuito completo"}</div>
+      <div class="row-actions" style="margin:8px 0"><span class="status ${st.cls}">${st.ico} ${st.lbl}</span></div>
+      ${corpo}</article>`;
+  };
+  main.innerHTML = seg + (mie.length ? `
+    ${attive.map(card).join("") || `<div class="empty" style="padding:28px 12px"><p>Nessuna iscrizione in corso.</p></div>`}
+    ${altre.length ? `<details class="chiusi"><summary>Annullate e non iscritte · ${altre.length}</summary>${altre.map(card).join("")}</details>` : ""}`
+    : `<div class="empty"><div class="big">📝</div><p><b>Nessuna richiesta di iscrizione.</b><br>Apri una gara nel Calendario e tocca <b>Chiedi l'iscrizione</b>.</p></div>`);
+  attivaGare(main, state.gare);
+  const dopo = () => tabGare(main);
+  main.querySelectorAll(".copy").forEach((b) => (b.onclick = () => {
+    navigator.clipboard?.writeText(b.dataset.copy).then(() => {
+      const t = b.textContent; b.textContent = "Copiato ✓"; toast("Copiato"); setTimeout(() => { b.textContent = t; }, 1500);
+    }).catch(() => toast("Copia non riuscita"));
+  }));
+  main.querySelectorAll("[data-bonif]").forEach((b) => (b.onclick = async () => {
+    if (!(await dialogo({ testo: "Confermi di aver fatto il bonifico? Chi gestisce le iscrizioni lo verificherà.", ok: "Sì, l'ho fatto" }))) return;
+    await prova(() => api.segnalaBonifico(b.dataset.bonif), "Grazie! Bonifico segnalato"); dopo();
+  }));
+  main.querySelectorAll("[data-annr]").forEach((b) => (b.onclick = async () => {
+    const r = mie.find((x) => x.id === b.dataset.annr);
+    const testo = r.stato === "iscritto"
+      ? "Sei già stato iscritto: la richiesta di annullamento arriva a chi gestisce le iscrizioni. La quota potrebbe non essere rimborsabile."
+      : "Annullare la richiesta di iscrizione?";
+    if (!(await dialogo({ testo, ok: r.stato === "iscritto" ? "Chiedi annullamento" : "Annulla richiesta", pericolo: true }))) return;
+    await prova(() => api.annullaRichiesta(r.id), r.stato === "iscritto" ? "Annullamento richiesto" : "Richiesta annullata"); dopo();
+  }));
+}
+
+// ----- gestione (chi ha il permesso "iscrizioni")
+async function vistaGestioneIscrizioni(main, seg, tutte) {
+  const dopo = () => tabGare(main);
+  const nome = (r) => `${r.socio?.cognome || ""} ${r.socio?.nome || ""}`.trim();
+  const chiave = (r) => (r.gara_id ? `g|${r.gara_id}` : `c|${r.circuito_id}`);
+  const gruppi = (lista) => {
+    const m = new Map();
+    for (const r of lista) { const k = chiave(r); if (!m.has(k)) m.set(k, { k, ev: eventoDiRichiesta(r), righe: [] }); m.get(k).righe.push(r); }
+    return [...m.values()];
+  };
+  const oggi = oggiISO();
+  const daFare = gruppi(tutte.filter((r) => r.stato === "richiesta")).map((gr) => ({ ...gr, ...scadenzaGestore(gr.ev.tipo, gr.ev.id) }))
+    .sort((a, b) => (a.entro || a.ev.data || "9999").localeCompare(b.entro || b.ev.data || "9999"));
+  const annRich = tutte.filter((r) => r.stato === "iscritto" && r.annullamento_richiesto);
+  const daVerificare = tutte.filter((r) => r.stato === "iscritto" && r.bonifico_dichiarato_at && !r.pagato);
+  const iscritti = gruppi(tutte.filter((r) => r.stato === "iscritto" && (!r.gara?.data || r.gara.data >= oggi)));
+  const chiuse = tutte.filter((r) => ["annullata", "rifiutata"].includes(r.stato)).reverse();
+  state.selIscr = {};
+
+  const boxDaFare = daFare.map((gr) => {
+    const urg = gr.entro && spostaGiorni(oggi, 2) >= gr.entro;
+    const sel = state.selIscr[gr.k] ??= new Set(gr.righe.map((r) => r.id));
+    const link = safeUrl(gr.ev.link);
+    return `<div class="card todo ${urg ? "urgent" : ""}">
+      <div class="todo-h"><div class="grow"><div class="name">${h(gr.ev.nome)}</div>
+        <div class="meta ${urg ? "due" : ""}">${gr.entro ? `Iscrivi entro ${h(giornoEsteso(gr.entro))}${gr.att ? ` · ${euro2(gr.att.importo)}` : ""}` : gr.att ? `Quota ${euro2(gr.att.importo)}` : "Quote non inserite"}${gr.ev.data ? ` · gara il ${ggMm(gr.ev.data)}` : ""}</div></div>
+        ${gr.succ && gr.att ? `<span class="tag admin">poi +${h(euro2(gr.succ.importo - gr.att.importo))}</span>` : ""}</div>
+      ${gr.righe.map((r) => `<div class="todo-row"><label class="check"><input type="checkbox" data-sel="${gr.k}|${r.id}" ${sel.has(r.id) ? "checked" : ""}>
+          <span><b>${h(nome(r))}</b>${r.nota_socio ? `<br><span class="meta">${h(r.nota_socio)}</span>` : ""}<br><span class="meta">chiesta il ${fmtData(r.created_at)}</span></span></label>
+          <button class="link-btn" data-rif="${r.id}">Rifiuta</button></div>`).join("")}
+      <div class="grid2" style="margin-top:10px">
+        <div class="field" style="margin:0"><label for="imp-${gr.k}">Importo da bonificare € *</label><input class="input" id="imp-${gr.k}" data-imp="${gr.k}" inputmode="decimal" placeholder="es. 38,50"></div>
+        <div class="field" style="margin:0"><label for="sp-${gr.k}">di cui spese €</label><input class="input" id="sp-${gr.k}" data-sp="${gr.k}" inputmode="decimal" placeholder="0,00"></div>
+      </div>
+      <p class="hint">Importo a persona, spese del sito comprese: è la cifra che il socio vedrà da bonificare.</p>
+      <button class="btn accent block" data-okiscr="${gr.k}">Segna iscritti (${sel.size}) e invia i dati di pagamento</button>
+      <div class="row-actions"><button class="btn ghost small" data-copianomi="${gr.k}">📋 Copia i nomi</button>
+        ${link ? `<a class="btn ghost small" href="${link}" target="_blank" rel="noopener">Sito iscrizioni ↗</a>` : ""}
+        <button class="btn ghost small" data-quote="${gr.k}">💶 Quote</button></div>
+    </div>`;
+  }).join("");
+
+  const riga = (r, azioni) => `<div class="list-item" style="align-items:flex-start"><div class="grow"><div class="name">${h(nome(r))}</div>
+    <div class="meta">${h(eventoDiRichiesta(r).nome)}${r.importo != null ? ` · ${euro2(r.importo)}` : ""}${r.bonifico_dichiarato_at ? ` · bonifico segnalato il ${fmtData(r.bonifico_dichiarato_at)}` : ""}</div></div>${azioni}</div>`;
+
+  main.innerHTML = seg + `
+    <div class="row-actions" style="margin:4px 0 6px"><button class="btn ghost small" id="b-cal">📅 Scadenze nel calendario del telefono</button></div>
+    <div class="section-title">Da fare${daFare.length ? ` · ${daFare.reduce((a, g) => a + g.righe.length, 0)}` : ""}</div>
+    ${boxDaFare || `<div class="card"><p class="meta" style="margin:0">Nessuna richiesta in attesa. 🎉</p></div>`}
+    ${annRich.length ? `<div class="section-title">Annullamenti richiesti · ${annRich.length}</div><div class="card annul">
+      <p class="hint" style="margin-top:0">Soci già iscritti che chiedono di annullare. Decidi tu se la quota si recupera.</p>
+      ${annRich.map((r) => riga(r, `<div class="row-actions" style="margin:0;flex-direction:column"><button class="btn danger small" data-annok="${r.id}">Annulla</button><button class="btn ghost small" data-annno="${r.id}">Mantieni</button></div>`)).join("")}</div>` : ""}
+    ${daVerificare.length ? `<div class="section-title">Bonifici da verificare · ${daVerificare.length}</div><div class="card">
+      ${daVerificare.map((r) => riga(r, `<button class="btn ghost small" data-pag="${r.id}|1">Ricevuto ✓</button>`)).join("")}</div>` : ""}
+    <div class="section-title">Iscritti</div>
+    ${iscritti.length ? iscritti.map((gr) => {
+      const daInc = gr.righe.filter((r) => !r.pagato).reduce((a, r) => a + r.importo, 0);
+      return `<details class="card iscr-gr"><summary><b>${h(gr.ev.nome)}</b> <span class="meta">· ${gr.righe.length} iscritt${gr.righe.length === 1 ? "o" : "i"}${daInc ? ` · da incassare ${euro2(daInc)}` : " · tutto pagato"}</span></summary>
+        ${gr.righe.map((r) => riga(r, `<button class="status ${r.pagato ? "st-ok" : "st-wait"} as-btn" data-pag="${r.id}|${r.pagato ? 0 : 1}">${r.pagato ? "€ Pagato" : "€ Segna pagato"}</button>`)).join("")}
+        <button class="btn ghost small" style="margin-top:8px" data-copianomi="${gr.k}|iscritti">📋 Copia i nomi</button></details>`;
+    }).join("") : `<div class="card"><p class="meta" style="margin:0">Nessun iscritto alle prossime gare.</p></div>`}
+    ${chiuse.length ? `<details class="chiusi"><summary>Annullate e rifiutate · ${chiuse.length}</summary><div class="card">
+      ${chiuse.map((r) => riga(r, `<button class="btn ghost small" data-elimr="${r.id}" aria-label="Elimina">✕</button>`)).join("")}</div></details>` : ""}
+    <div class="section-title">Circuiti · ${state.iscr.circuiti.length}</div>
+    <div class="card">
+      <p class="hint" style="margin-top:0">Per i circuiti con un'unica iscrizione per tutte le tappe. Le gare del calendario con lo stesso nome nel campo "Circuito" mostrano il pulsante "Iscrivimi al circuito completo".</p>
+      <button class="btn accent block" id="b-circ">+ Aggiungi un circuito</button>
+      ${state.iscr.circuiti.map((c) => `<div class="list-item"><div class="grow"><div class="name">${h(c.nome)}</div>
+        <div class="meta">${[c.categoria && CAT_GARE[c.categoria]?.lbl, c.stagione].filter(Boolean).map(h).join(" · ") || "&nbsp;"}</div></div>
+        <button class="btn ghost small" data-quote="c|${c.id}">💶 Quote</button><button class="btn ghost small" data-circ="${c.id}">Modifica</button></div>`).join("")}
+    </div>
+    ${isSuper() ? `<div class="section-title">Dati per il bonifico</div><div class="card">
+      <p class="hint" style="margin-top:0">Visibili a tutti i soci iscritti. Solo tu (superadmin) puoi cambiarli.</p>
+      ${[["intestatario", "Intestato a"], ["iban", "IBAN"], ["margine_giorni", "Giorni di margine per le richieste"], ["testo_conferma_iscrizione", "Testo della spunta di conferma"]].map(([k, l]) => `
+        <div class="list-item"><div class="grow"><div class="meta">${l}</div><div>${h(k === "iban" ? ibanSpazi(state.imp[k]) : state.imp[k] || "—")}</div></div>
+        <button class="btn ghost small" data-impo="${k}">Modifica</button></div>`).join("")}
+    </div>` : ""}`;
+
+  attivaGare(main, state.gare);
+  attivaIscrizioni(main, dopo);
+  const num = (v) => { const x = Number(String(v || "").replace(/\s|€/g, "").replace(",", ".")); return v && !isNaN(x) ? Math.round(x * 100) / 100 : null; };
+  main.querySelector("#b-cal").onclick = sheetCalendarioIscrizioni;
+  main.querySelector("#b-circ").onclick = () => sheetCircuito({}, dopo);
+  main.querySelectorAll("[data-circ]").forEach((b) => (b.onclick = () => sheetCircuito(state.iscr.circuiti.find((c) => c.id === b.dataset.circ), dopo)));
+  main.querySelectorAll("[data-sel]").forEach((c) => (c.onchange = () => {
+    const [t, id, rid] = c.dataset.sel.split("|"); const k = `${t}|${id}`;
+    c.checked ? state.selIscr[k].add(rid) : state.selIscr[k].delete(rid);
+    main.querySelector(`[data-okiscr="${k}"]`).textContent = `Segna iscritti (${state.selIscr[k].size}) e invia i dati di pagamento`;
+  }));
+  main.querySelectorAll("[data-okiscr]").forEach((b) => (b.onclick = async () => {
+    const k = b.dataset.okiscr, gr = daFare.find((g) => g.k === k), ids = [...state.selIscr[k]];
+    const imp = num(main.querySelector(`[data-imp="${k}"]`).value), sp = num(main.querySelector(`[data-sp="${k}"]`).value);
+    if (!ids.length) return toast("Seleziona almeno un socio");
+    if (!imp || imp <= 0) { main.querySelector(`[data-imp="${k}"]`).focus(); return toast("⚠️ Inserisci l'importo da bonificare, spese comprese"); }
+    if (sp != null && sp > imp) return toast("⚠️ Le spese non possono superare l'importo");
+    if (!(await dialogo({ testo: `Segnare come iscritti ${ids.length} soci a "${gr.ev.nome}"? Ognuno vedrà da bonificare ${euro2(imp)}.`, ok: "Segna iscritti" }))) return;
+    b.disabled = true;
+    try { await prova(() => api.segnaIscritti(ids, imp, sp), "Iscritti segnati ✓"); delete state.selIscr[k]; dopo(); } catch { b.disabled = false; }
+  }));
+  main.querySelectorAll("[data-copianomi]").forEach((b) => (b.onclick = () => {
+    const [t, id, quali] = b.dataset.copianomi.split("|");
+    const gr = (quali === "iscritti" ? iscritti : daFare).find((g) => g.k === `${t}|${id}`);
+    const righe = quali === "iscritti" ? gr.righe : gr.righe.filter((r) => state.selIscr[gr.k]?.has(r.id));
+    const testo = `${gr.ev.nome}\n` + righe.map((r) => nome(r) + (r.nota_socio ? ` (${r.nota_socio})` : "")).join("\n");
+    navigator.clipboard?.writeText(testo).then(() => toast(`${righe.length} nomi copiati`)).catch(() => toast("Copia non riuscita"));
+  }));
+  main.querySelectorAll("[data-rif]").forEach((b) => (b.onclick = async () => {
+    const motivo = await dialogo({ testo: "Motivo (lo vede il socio), es. iscrizioni chiuse, posti esauriti:", input: "", ok: "Rifiuta", max: 300 });
+    if (motivo === null || motivo === undefined) return;
+    await prova(() => api.aggiornaRichiesta(b.dataset.rif, { stato: "rifiutata", nota_admin: motivo.trim() || null }), "Richiesta rifiutata"); dopo();
+  }));
+  main.querySelectorAll("[data-annok]").forEach((b) => (b.onclick = async () => {
+    if (!(await dialogo({ testo: "Confermare l'annullamento dell'iscrizione?", ok: "Annulla iscrizione", pericolo: true }))) return;
+    await prova(() => api.aggiornaRichiesta(b.dataset.annok, { stato: "annullata" }), "Iscrizione annullata"); dopo();
+  }));
+  main.querySelectorAll("[data-annno]").forEach((b) => (b.onclick = async () => {
+    await prova(() => api.aggiornaRichiesta(b.dataset.annno, { annullamento_richiesto: false }), "Iscrizione mantenuta"); dopo();
+  }));
+  main.querySelectorAll("[data-pag]").forEach((b) => (b.onclick = async () => {
+    const [id, v] = b.dataset.pag.split("|");
+    await prova(() => api.aggiornaRichiesta(id, { pagato: v === "1" }), v === "1" ? "Pagamento registrato" : "Segnato da pagare"); dopo();
+  }));
+  main.querySelectorAll("[data-elimr]").forEach((b) => (b.onclick = async () => {
+    if (!(await dialogo({ testo: "Eliminare definitivamente dall'elenco?", ok: "Elimina", pericolo: true }))) return;
+    await prova(() => api.eliminaRichiesta(b.dataset.elimr), "Eliminata"); dopo();
+  }));
+  main.querySelectorAll("[data-impo]").forEach((b) => (b.onclick = async () => {
+    const k = b.dataset.impo;
+    const v = await dialogo({ testo: { iban: "Nuovo IBAN della società. Attenzione: lo vedranno tutti i soci per i bonifici.", intestatario: "Intestatario del conto", margine_giorni: "Quanti giorni prima della scadenza di uno scaglione i soci devono fare la richiesta per avere quella quota?", testo_conferma_iscrizione: "Testo della spunta di conferma" }[k], input: state.imp[k] || "", ok: "Salva", max: k === "testo_conferma_iscrizione" ? 600 : 60 });
+    if (v === null || v === undefined || !v.trim()) return;
+    let val = v.trim();
+    if (k === "iban") { val = val.replace(/\s+/g, "").toUpperCase(); if (!/^[A-Z]{2}\d{2}[A-Z0-9]{11,30}$/.test(val)) return toast("⚠️ IBAN non valido"); }
+    if (k === "margine_giorni" && !/^\d{1,2}$/.test(val)) return toast("⚠️ Inserisci un numero di giorni");
+    await prova(() => api.salvaImpostazione(k, val), "Salvato"); dopo();
+  }));
+}
+
+function sheetQuote(ev, dopo) {
+  if (!ev) return toast("Evento non trovato");
+  let righe = quoteDi(ev.tipo, ev.id).map((q) => ({ scadenza: q.scadenza || "", importo: String(q.importo).replace(".", ",") }));
+  if (!righe.length) righe = [{ scadenza: "", importo: "" }];
+  openSheet("Quote di iscrizione", `
+    <p class="meta" style="margin-top:-6px"><b>${h(ev.nome)}</b></p>
+    <p class="hint">Una riga per scaglione: fino a che giorno vale e quanto costa. Lascia la data vuota per l'ultimo scaglione (o "sul posto"). Le spese del sito non vanno qui: le aggiungi quando segni gli iscritti.</p>
+    <div id="q-righe"></div>
+    <button type="button" class="link-btn" id="q-add">+ aggiungi scaglione</button>
+    <div class="error" id="err"></div>
+    <button class="btn accent block" id="q-save">Salva quote</button>`, (root) => {
+    const $ = (q) => root.querySelector(q);
+    const leggi = () => [...root.querySelectorAll(".q-ed")].map((r) => ({ scadenza: r.querySelector(".q-d").value, importo: r.querySelector(".q-i").value }));
+    const draw = () => {
+      $("#q-righe").innerHTML = righe.map((r, i) => `<div class="q-ed">
+        <input class="input q-d" type="date" value="${h(r.scadenza)}" aria-label="Valida fino al">
+        <input class="input q-i" inputmode="decimal" value="${h(r.importo)}" placeholder="€" aria-label="Importo">
+        <button type="button" class="icon-btn" data-x="${i}" aria-label="Rimuovi">✕</button></div>`).join("");
+      root.querySelectorAll("[data-x]").forEach((b) => (b.onclick = () => { righe = leggi(); righe.splice(Number(b.dataset.x), 1); draw(); }));
+    };
+    $("#q-add").onclick = () => { righe = leggi(); righe.push({ scadenza: "", importo: "" }); draw(); };
+    $("#q-save").onclick = async () => {
+      const lista = leggi().filter((r) => r.importo.trim() || r.scadenza);
+      const out = [];
+      for (const r of lista) {
+        const imp = Number(r.importo.replace(/\s|€/g, "").replace(",", "."));
+        if (!r.importo.trim() || isNaN(imp) || imp < 0) return ($("#err").textContent = "Ogni scaglione deve avere un importo valido");
+        out.push({ scadenza: r.scadenza || null, importo: Math.round(imp * 100) / 100 });
+      }
+      if (out.filter((r) => !r.scadenza).length > 1) return ($("#err").textContent = "Solo un scaglione può essere senza data");
+      if (new Set(out.map((r) => r.scadenza)).size !== out.length) return ($("#err").textContent = "Due scaglioni hanno la stessa data");
+      $("#q-save").disabled = true;
+      try { await prova(() => api.salvaQuote({ gara_id: ev.gara_id, circuito_id: ev.circuito_id }, out), "Quote salvate"); closeSheet(); dopo(); }
+      catch { $("#q-save").disabled = false; }
+    };
+    draw();
+  });
+}
+
+function sheetCircuito(c = {}, dopo) {
+  const cat = { v: c.categoria || null };
+  openSheet(c.id ? "Modifica circuito" : "Nuovo circuito", `
+    <form id="f-circ">
+      <div class="field"><label for="ci-nome">Nome</label><input class="input" id="ci-nome" required maxlength="80" value="${h(c.nome)}" placeholder="Trofeo …"></div>
+      <p class="hint" style="margin-top:-8px">Scrivilo uguale al campo "Circuito" delle gare, così le tappe mostrano il pulsante di iscrizione al circuito.</p>
+      <div class="field"><span class="lbl">Categoria <span class="opt">(facolt.)</span></span>
+        <div class="choice" id="ci-cat">${Object.entries(CAT_GARE).map(([k, x]) => `<button type="button" class="chip" data-v="${k}" aria-pressed="${cat.v === k}">${x.ico} ${x.lbl}</button>`).join("")}</div></div>
+      <div class="grid2">
+        <div class="field"><label for="ci-st">Stagione <span class="opt">(facolt.)</span></label><input class="input" id="ci-st" maxlength="20" value="${h(c.stagione)}" placeholder="2027"></div>
+        <div class="field"><label for="ci-link">Link iscrizioni</label><input class="input" id="ci-link" type="url" value="${h(c.link)}" placeholder="https://"></div>
+      </div>
+      <div class="error" id="err"></div>
+      <button class="btn accent block" id="ci-save">Salva</button>
+      ${c.id ? `<button type="button" class="btn danger block" id="ci-off" style="margin-top:10px">Togli il circuito</button>` : ""}
+    </form>`, (root) => {
+    const $ = (q) => root.querySelector(q);
+    root.querySelectorAll("#ci-cat .chip").forEach((b) => (b.onclick = () => { cat.v = cat.v === b.dataset.v ? null : b.dataset.v; root.querySelectorAll("#ci-cat .chip").forEach((x) => x.setAttribute("aria-pressed", x.dataset.v === cat.v)); }));
+    $("#f-circ").onsubmit = async (e) => {
+      e.preventDefault();
+      const link = $("#ci-link").value.trim() || null;
+      if (link && !/^https?:\/\//i.test(link)) return ($("#err").textContent = "Il link deve iniziare con https://");
+      $("#ci-save").disabled = true;
+      try {
+        await prova(() => api.salvaCircuito({ ...(c.id ? { id: c.id } : {}), nome: $("#ci-nome").value.trim(), categoria: cat.v, stagione: $("#ci-st").value.trim() || null, link }), "Circuito salvato");
+        closeSheet(); dopo();
+      } catch { $("#ci-save").disabled = false; }
+    };
+    if (c.id) $("#ci-off").onclick = async () => {
+      if (!(await dialogo({ testo: `Togliere il circuito "${c.nome}"? Le richieste già fatte restano.`, ok: "Togli", pericolo: true }))) return;
+      await prova(() => api.salvaCircuito({ id: c.id, attivo: false }), "Circuito tolto"); closeSheet(); dopo();
+    };
+  });
+}
+
+async function sheetCalendarioIscrizioni() {
+  let url;
+  try { url = await api.linkCalendario(false); } catch (e) { return toast("⚠️ " + (e.message || e)); }
+  const draw = (root) => {
+    const webcal = url.replace(/^https?:\/\//, "webcal://");
+    root.querySelector("#cal-body").innerHTML = `
+      <a class="btn accent block" href="${h(webcal)}">📅 Aggiungi al calendario</a>
+      <button class="btn ghost block" id="cal-copia" style="margin-top:10px">Copia il link</button>
+      <div class="card"><h3>Google Calendar</h3><ol class="steps">
+        <li>Copia il link qui sopra</li><li>Da computer apri <b>calendar.google.com</b> → <b>Altri calendari</b> → <b>+</b> → <b>Da URL</b></li>
+        <li>Incolla e conferma: dopo qualche ora compare anche sul telefono</li></ol></div>
+      <div class="card"><h3>iPhone</h3><p>Tocca <b>Aggiungi al calendario</b> e poi <b>Iscriviti</b>.</p></div>
+      <p class="hint">Il link è personale e segreto: non condividerlo. Se perdi il permesso di gestire le iscrizioni smette di funzionare.</p>
+      <button class="link-btn" id="cal-nuovo">Genera un link nuovo (quello vecchio smette di funzionare)</button>`;
+    root.querySelector("#cal-copia").onclick = () => navigator.clipboard?.writeText(url).then(() => toast("Link copiato")).catch(() => toast("Copia non riuscita"));
+    root.querySelector("#cal-nuovo").onclick = async () => {
+      if (!(await dialogo({ testo: "Generare un link nuovo? Dovrai aggiungerlo di nuovo al calendario.", ok: "Genera" }))) return;
+      url = await prova(() => api.linkCalendario(true), "Nuovo link creato"); draw(root);
+    };
+  };
+  openSheet("Scadenze nel calendario", `
+    <p class="hint" style="margin-top:-6px">Un calendario che si aggiorna da solo: per ogni gara con richieste in attesa trovi un promemoria il giorno prima della scadenza della quota, con avviso la sera prima e la mattina.</p>
+    <div id="cal-body"></div>`, draw);
 }
 
 // ---------- fonti delle gare (solo superadmin) ---------------------------
@@ -1527,7 +1987,8 @@ function sheetGara(g = {}) {
         <div class="field"><label for="g-prov">Provincia</label><input class="input" id="g-prov" maxlength="4" value="${h(g.provincia)}" placeholder="RN" autocapitalize="characters"></div>
       </div>
       <div class="field"><label for="g-reg">Regione</label><select class="input" id="g-reg"><option value="">—</option>${REGIONI.map((r) => `<option ${g.regione === r ? "selected" : ""}>${h(r)}</option>`).join("")}</select></div>
-      <div class="field"><label for="g-circ">Circuito <span class="opt">(facolt.)</span></label><input class="input" id="g-circ" maxlength="80" value="${h(g.circuito)}"></div>
+      <div class="field"><label for="g-circ">Circuito <span class="opt">(facolt.)</span></label><input class="input" id="g-circ" maxlength="80" value="${h(g.circuito)}" list="g-circs">
+        <datalist id="g-circs">${(state.iscr?.circuiti || []).map((c) => `<option value="${h(c.nome)}">`).join("")}</datalist></div>
       <div class="field"><label for="g-link">Link della fonte / iscrizioni</label><input class="input" type="url" id="g-link" placeholder="https://" value="${h(g.link)}"></div>
       <div class="field"><label for="g-note">Note per la squadra <span class="opt">(facolt.)</span></label><textarea class="input" id="g-note" rows="2" maxlength="500" placeholder="Trasferta insieme, ritrovo, quota…">${h(g.note)}</textarea></div>
       <div class="error" id="err"></div>
@@ -1560,7 +2021,8 @@ async function tabProfilo(main) {
     <div class="card" style="display:flex;gap:14px;align-items:center">
       <span class="avatar" style="width:56px;height:56px;font-size:20px;margin:0">${h(iniziali(me))}</span>
       <div><h3 style="margin:0">${h(me.nome)} ${h(me.cognome)}</h3>
-        <div class="meta">${isSuper() ? '<span class="tag super" style="margin:0">Superadmin</span>' : isAdmin() ? '<span class="tag admin" style="margin:0">Admin</span>' : "Socio"}</div></div>
+        <div class="meta">${isSuper() ? '<span class="tag super" style="margin:0">Superadmin</span>' : isAdmin() ? '<span class="tag admin" style="margin:0">Admin</span>' : "Socio"}</div>
+        ${!isAdmin() && me.permessi?.length ? `<div class="meta" style="margin-top:4px">Gestisci: ${me.permessi.map((m) => h(MODULI[m] || m)).join(", ")}</div>` : ""}</div>
     </div>
     ${codice ? `<div class="card"><div class="meta">IL TUO CODICE DI ACCESSO</div>
       <div style="font:800 28px/1.2 var(--display);letter-spacing:4px">${h(codice)}</div>
@@ -1582,12 +2044,16 @@ async function tabProfilo(main) {
     if (!(await dialogo({ testo: "Scollegare questo dispositivo? Per rientrare servirà di nuovo il codice.", ok: "Scollega", pericolo: true }))) return;
     await api.esci(); ls.del("sbb-codice"); location.reload();
   };
-  if (isAdmin()) await sezioneAdmin(main.querySelector("#admin"));
+  if (isAdmin() || puo("luoghi")) await sezioneAdmin(main.querySelector("#admin"));
 }
 
 async function sezioneAdmin(box) {
-  const soci = await api.soci();
+  const soloLuoghi = !isAdmin();
+  const [soci, permessi] = soloLuoghi ? [[], []] : await Promise.all([api.soci(), api.tuttiPermessi ? api.tuttiPermessi().catch(() => null) : null]);
+  for (const s of soci) s.permessi = (permessi || []).filter((p) => p.socio_id === s.id).map((p) => p.modulo);
+  state.permessiOk = !!permessi;
   const draw = () => {
+    if (soloLuoghi) return;
     const q = state.cercaSoci.toLowerCase();
     const lista = soci.filter((s) => !q || `${s.nome} ${s.cognome}`.toLowerCase().includes(q));
     box.querySelector("#soci-list").innerHTML = lista.map((s) => `
@@ -1595,18 +2061,20 @@ async function sezioneAdmin(box) {
         <span class="avatar" style="margin:0;${s.attivo ? "" : "opacity:.4"}">${h(iniziali(s))}</span>
         <div class="grow"><div class="name">${h(s.cognome)} ${h(s.nome)}
           ${TAG_RUOLO[s.ruolo] || ""}${s.attivo ? "" : '<span class="tag off">disattivo</span>'}</div>
-          <div class="meta">${s.n_dispositivi ? `📱 ${s.n_dispositivi} dispositiv${s.n_dispositivi === 1 ? "o" : "i"}` : "⏳ invito non ancora usato"}</div></div>
+          <div class="meta">${s.n_dispositivi ? `📱 ${s.n_dispositivi} dispositiv${s.n_dispositivi === 1 ? "o" : "i"}` : "⏳ invito non ancora usato"}</div>
+          ${s.ruolo === "socio" && s.permessi.length ? `<div class="meta">🔑 ${s.permessi.map((m) => h(MODULI[m] || m)).join(", ")}</div>` : ""}</div>
         <button class="btn ghost small" data-socio="${s.id}">Gestisci</button>
       </div>`).join("") || `<p class="meta">Nessun socio trovato.</p>`;
     box.querySelectorAll("[data-socio]").forEach((b) => (b.onclick = () => sheetSocio(soci.find((s) => s.id === b.dataset.socio))));
   };
-  box.innerHTML = `
+  box.innerHTML = (soloLuoghi ? "" : `
     <div class="section-title">Soci · ${soci.length}</div>
     <div class="card">
       <button class="btn accent block" id="b-nuovo">+ Invita un socio</button>
       <input class="search" id="qs" type="search" placeholder="Cerca socio…" value="${h(state.cercaSoci)}" style="margin-top:12px">
       <div id="soci-list"></div>
-    </div>
+      <p class="hint">Da <b>Gestisci</b> puoi scegliere cosa può gestire ogni socio (avvisi, divise, iscrizioni…) senza renderlo admin.</p>
+    </div>`) + `
     <div class="section-title">Luoghi di partenza · ${state.luoghi.length}</div>
     <div class="card">
       <button class="btn accent block" id="b-luogo" style="margin-bottom:6px">+ Aggiungi un luogo</button>
@@ -1618,8 +2086,10 @@ async function sezioneAdmin(box) {
         <button class="btn danger small" data-dl="${l.id}">✕</button></div>`).join("")}
       <p class="hint">Anche i soci possono aggiungere un luogo quando propongono un'uscita. Un luogo già usato da qualche uscita non si può eliminare, ma si può rinominare.</p>
     </div>`;
-  box.querySelector("#qs").oninput = (e) => { state.cercaSoci = e.target.value; draw(); };
-  box.querySelector("#b-nuovo").onclick = sheetNuovoSocio;
+  if (!soloLuoghi) {
+    box.querySelector("#qs").oninput = (e) => { state.cercaSoci = e.target.value; draw(); };
+    box.querySelector("#b-nuovo").onclick = sheetNuovoSocio;
+  }
   box.querySelector("#b-luogo").onclick = async () => {
     const nome = (await dialogo({ testo: "Nome del nuovo luogo di partenza (es. Piazzale Kennedy – Rimini)", input: "", ok: "Aggiungi" }))?.trim();
     if (!nome) return;
@@ -1706,8 +2176,22 @@ function sheetSocio(s) {
         <button class="btn ghost small" id="a-ruolo" ${s.id === api.me.id ? "disabled" : ""}>${s.ruolo === "admin" ? "Togli" : "Promuovi"}</button></div>`}
       <div class="list-item"><div class="grow"><div class="name">${s.attivo ? "Disattiva accesso" : "Riattiva accesso"}</div><div class="meta">Chi lascia la squadra non vede più nulla</div></div>
         <button class="btn ${s.attivo ? "danger" : "ghost"} small" id="a-att" ${s.id === api.me.id || s.ruolo === "superadmin" ? "disabled" : ""}>${s.attivo ? "Disattiva" : "Riattiva"}</button></div>
-    </div>`, (root) => {
+    </div>
+    ${!state.permessiOk ? "" : `<div class="section-title">Cosa può gestire</div>
+    <div class="card">${s.ruolo !== "socio" ? `<p class="meta" style="margin:0">${s.ruolo === "superadmin" ? "Il superadmin" : "Un admin"} gestisce già tutto.</p>` : `
+      <p class="hint" style="margin-top:0">Spunta le sezioni che ${h(s.nome)} può gestire. Non diventa admin: non vede i codici e non gestisce i soci.</p>
+      ${Object.entries(MODULI).map(([k, l]) => `<label class="check perm"><input type="checkbox" data-perm="${k}" ${s.permessi?.includes(k) ? "checked" : ""}> ${h(l)}</label>`).join("")}`}
+    </div>`}`, (root) => {
     if (s.codice) attivaInvito(root, s.nome, s.codice);
+    root.querySelectorAll("[data-perm]").forEach((c) => (c.onchange = async () => {
+      c.disabled = true;
+      try {
+        await prova(() => api.impostaPermesso(s.id, c.dataset.perm, c.checked), c.checked ? `${s.nome} ora gestisce: ${MODULI[c.dataset.perm]}` : "Permesso tolto");
+        s.permessi = c.checked ? [...s.permessi, c.dataset.perm] : s.permessi.filter((m) => m !== c.dataset.perm);
+        renderTab();
+      } catch { c.checked = !c.checked; }
+      c.disabled = false;
+    }));
     root.querySelector("#a-reset").onclick = async () => {
       if (!(await dialogo({ testo: `Generare un nuovo codice per ${s.nome}? I suoi dispositivi verranno scollegati.`, ok: "Rigenera", pericolo: true }))) return;
       const cod = await prova(() => api.resetInvito(s.id), "Nuovo codice generato");

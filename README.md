@@ -44,6 +44,17 @@ supabase/telegram-setup.sql          → collega database ↔ bot + riepiloghi a
 Le gestiscono gli admin dall'app: *Divise → Gestione → + Aggiungi un capo* (foto, prezzo, taglie; "su ordinazione" con data di chiusura oppure "a magazzino" con i pezzi per taglia). Le foto finiscono nella cartella pubblica `divise` di Supabase Storage, creata da `schema.sql`. La prenotazione di un capo a magazzino scala i pezzi in modo sicuro (due soci non possono prendere l'ultimo pezzo insieme).
 Da personalizzare in `web/js/app.js`: IBAN e causale nella sezione "Come pagare" (cerca `IBAN`) e la tabella misure (`GUIDA_TAGLIE`).
 
+### Chi gestisce cosa (permessi per modulo)
+Gli **admin** gestiscono tutto. In più puoi affidare singole sezioni a un socio senza renderlo admin: *Altro → Profilo → Soci → Gestisci → Cosa può gestire* (Avvisi, Sondaggi, Convenzioni, Divise, Calendario gare, Iscrizioni alle gare, Luoghi). Il socio non vede i codici d'invito e non gestisce i soci. Richiede `supabase/migrazioni/2026-12-10-permessi-iscrizioni.sql`.
+
+### Iscrizioni alle gare
+Nella scheda di una gara il socio tocca **Chiedi l'iscrizione**, mette la spunta di conferma e invia. Chi ha il permesso *Iscrizioni* trova tutto in *Gare → Gestione*: richieste da fare ordinate per scadenza della quota, iscritti, bonifici segnalati, annullamenti.
+- **Quote a scaglioni**: nella scheda gara (o del circuito) → *Quote di iscrizione*: una riga per scaglione (data e importo), data vuota per l'ultimo/sul posto. I soci devono chiedere entro *scadenza − margine* (2 giorni, modificabile).
+- Quando segni gli iscritti inserisci l'**importo reale da bonificare** (spese del sito comprese): il socio vede importo, intestatario, IBAN e causale con i pulsanti *Copia*.
+- **IBAN, intestatario, margine e testo della spunta** li cambia solo il superadmin (*Gare → Gestione → Dati per il bonifico*).
+- **Circuiti** con un'unica iscrizione: *Gestione → Circuiti*. Le gare con lo stesso nome nel campo "Circuito" mostrano *Iscrivimi al circuito completo*.
+- **Promemoria nel calendario del telefono**: pubblica la funzione `supabase/functions/iscrizioni-calendario/index.ts` come per il bot (*Edge Functions → Deploy a new function → Via Editor*, nome **`iscrizioni-calendario`**, **Verify JWT disattivato**; usa da sola `SUPABASE_URL` e la chiave di servizio, nessun segreto da aggiungere). Poi in app *Gestione → Scadenze nel calendario del telefono*: ognuno ha il suo link personale.
+
 ### Luoghi e tipi di bici
 Si cambiano da *Table Editor → luoghi / tipi_bici*. I luoghi d'esempio vanno sostituiti con i vostri; il campo `ordine` decide l'ordine nel menu. I soci possono aggiungere nuovi luoghi quando creano un'uscita; gli admin li rinominano/eliminano da *Profilo*.
 
