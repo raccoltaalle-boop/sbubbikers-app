@@ -41,8 +41,14 @@ export function createApi(cfg) {
       .eq("user_id", session.user.id)
       .maybeSingle();
     if (error || !data?.socio?.attivo) return (me = null);
-    return (me = data.socio);
+    me = { ...data.socio, permessi: [] };
+    // moduli che il socio può gestire (se la migrazione non c'è ancora, nessuno)
+    const p = await sb.from("permessi").select("modulo").eq("socio_id", me.id);
+    if (!p.error) me.permessi = (p.data || []).map((x) => x.modulo);
+    return me;
   }
+
+  const RICH_SELECT = "*,gara:gare(id,nome,data,link,categoria),circuito:circuiti(id,nome,link,categoria)";
 
   const normUscita = (u) => ({
     ...u,
@@ -106,6 +112,64 @@ export function createApi(cfg) {
     eliminaFonte: async (id) => ok(await sb.from("fonti_gare").delete().eq("id", id)),
     segnaFonteControllata: async (id) => ok(await sb.from("fonti_gare").update({ ultimo_controllo: new Date().toISOString() }).eq("id", id)),
     eliminaGara: async (id) => ok(await sb.from("gare").delete().eq("id", id)),
+
+    // ----- iscrizioni alle gare
+    async impostazioni() {
+      const { data, error } = await sb.from("impostazioni").select("chiave,valore");
+      if (error) return {};
+      return Object.fromEntries(data.map((r) => [r.chiave, r.valore]));
+    },
+    salvaImpostazione: async (chiave, valore) => ok(await sb.from("impostazioni").update({ valore }).eq("chiave", chiave)),
+    // dati per il calendario: circuiti, scaglioni, conteggi e le mie richieste (null se la migrazione non c'è)
+    async datiIscrizioni() {
+      const [c, q, n, r] = await Promise.all([
+        sb.from("circuiti").select("*").eq("attivo", true).order("nome"),
+        sb.from("quote_iscrizione").select("*"),
+        sb.rpc("conteggio_iscrizioni"),
+        sb.from("richieste_iscrizione").select(RICH_SELECT).eq("socio_id", me.id).order("created_at", { ascending: false }).limit(200),
+      ]);
+      if (c.error || q.error) return null;
+      const num = (x) => (x == null ? null : Number(x));
+      return {
+        circuiti: c.data,
+        quote: q.data.map((x) => ({ ...x, importo: Number(x.importo) })),
+        conteggi: n.error ? [] : n.data,
+        mie: r.error ? [] : r.data.map((x) => ({ ...x, quota_prevista: num(x.quota_prevista), importo: num(x.importo), spese: num(x.spese) })),
+      };
+    },
+    richiediIscrizione: async ({ gara_id, circuito_id, nota }) =>
+      ok(await sb.rpc("richiedi_iscrizione", { p_gara: gara_id || null, p_circuito: circuito_id || null, p_accetto: true, p_nota: nota || null })),
+    annullaRichiesta: async (id) => ok(await sb.rpc("annulla_richiesta_iscrizione", { p_id: id })),
+    segnalaBonifico: async (id) => ok(await sb.rpc("segnala_bonifico", { p_id: id })),
+    async tutteRichieste() {
+      const rows = ok(await sb.from("richieste_iscrizione").select(RICH_SELECT + ",socio:soci!richieste_iscrizione_socio_id_fkey(nome,cognome)")
+        .order("created_at").limit(1000));
+      const num = (x) => (x == null ? null : Number(x));
+      return rows.map((x) => ({ ...x, quota_prevista: num(x.quota_prevista), importo: num(x.importo), spese: num(x.spese) }));
+    },
+    aggiornaRichiesta: async (id, patch) => ok(await sb.from("richieste_iscrizione").update(patch).eq("id", id)),
+    segnaIscritti: async (ids, importo, spese) =>
+      ok(await sb.from("richieste_iscrizione").update({ stato: "iscritto", importo, spese }).in("id", ids).eq("stato", "richiesta")),
+    eliminaRichiesta: async (id) => ok(await sb.from("richieste_iscrizione").delete().eq("id", id)),
+    async salvaQuote({ gara_id, circuito_id }, righe) {
+      const col = gara_id ? "gara_id" : "circuito_id", id = gara_id || circuito_id;
+      ok(await sb.from("quote_iscrizione").delete().eq(col, id));
+      if (righe.length) ok(await sb.from("quote_iscrizione").insert(righe.map((r) => ({ [col]: id, scadenza: r.scadenza || null, importo: r.importo }))));
+    },
+    async salvaCircuito({ id, ...d }) {
+      return ok(id ? await sb.from("circuiti").update(d).eq("id", id).select("id").single() : await sb.from("circuiti").insert(d).select("id").single()).id;
+    },
+    async linkCalendario(rigenera = false) {
+      const t = ok(await sb.rpc("mio_link_calendario", { p_rigenera: rigenera }));
+      return `${cfg.SUPABASE_URL.replace(/\/$/, "")}/functions/v1/iscrizioni-calendario?t=${t}`;
+    },
+
+    // ----- permessi per modulo (solo admin)
+    tuttiPermessi: async () => ok(await sb.from("permessi").select("socio_id,modulo")),
+    async impostaPermesso(socioId, modulo, si) {
+      if (si) return ok(await sb.from("permessi").upsert({ socio_id: socioId, modulo, assegnato_da: me.id }, { onConflict: "socio_id,modulo", ignoreDuplicates: true }));
+      return ok(await sb.from("permessi").delete().eq("socio_id", socioId).eq("modulo", modulo));
+    },
 
     // ----- uscite
     async uscite() {

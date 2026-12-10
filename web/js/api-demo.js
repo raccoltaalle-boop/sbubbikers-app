@@ -98,13 +98,46 @@ export function createApi() {
       quantita: i % 2 ? 2 : 1, note: i === 1 ? "celiaco" : null, updated_at: new Date().toISOString() }))
       .concat(altri.slice(0, 3).map((x, i) => ({ sondaggio_id: gita.id, socio_id: x.id, opzioni: [gita.opzioni[i % 3].id, gita.opzioni[(i + 1) % 3].id], quantita: null, note: null, updated_at: new Date().toISOString() })));
   };
+  // iscrizioni alle gare + permessi (creati al primo uso, anche su dati demo già salvati)
+  const iscrDemo = () => {
+    if (db.richieste) return;
+    const gd = (n) => { const x = new Date(); x.setDate(x.getDate() + n); return `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, "0")}-${String(x.getDate()).padStart(2, "0")}`; };
+    db.impostazioni = {
+      iban: "IT76Z0885224200030010058737", intestatario: "ASD Sbubbikers", margine_giorni: "2",
+      testo_conferma_iscrizione: "Confermo di richiedere l'iscrizione a questo evento. Sarà mio obbligo annullare la richiesta in caso di problemi e provvederò al pagamento della quota dovuta mediante bonifico.",
+    };
+    db.circuiti = [{ id: "ci1", nome: "Trofeo Triveneto Ciclocross", categoria: "mtb", stagione: "2026-27", link: null, note: null, attivo: true }];
+    const g2 = db.gare.find((g) => g.id === "g2"), g1 = db.gare.find((g) => g.id === "g1");
+    db.quote = [
+      ...(g2 ? [{ id: uid(), gara_id: "g2", circuito_id: null, scadenza: gd(3), importo: 35 }, { id: uid(), gara_id: "g2", circuito_id: null, scadenza: gd(8), importo: 45 }, { id: uid(), gara_id: "g2", circuito_id: null, scadenza: null, importo: 55 }] : []),
+      ...(g1 ? [{ id: uid(), gara_id: "g1", circuito_id: null, scadenza: gd(1), importo: 20 }] : []),
+      { id: uid(), gara_id: null, circuito_id: "ci1", scadenza: gd(25), importo: 60 },
+    ];
+    const ora = new Date().toISOString();
+    db.richieste = g2 ? [
+      { id: uid(), socio_id: "s2", gara_id: "g2", circuito_id: null, stato: "richiesta", quota_prevista: 35, scadenza_prevista: gd(3), nota_socio: "percorso lungo", importo: null, spese: null, pagato: false, bonifico_dichiarato_at: null, annullamento_richiesto: false, nota_admin: null, created_at: ora },
+      { id: uid(), socio_id: "s5", gara_id: "g2", circuito_id: null, stato: "richiesta", quota_prevista: 35, scadenza_prevista: gd(3), nota_socio: null, importo: null, spese: null, pagato: false, bonifico_dichiarato_at: null, annullamento_richiesto: false, nota_admin: null, created_at: ora },
+      { id: uid(), socio_id: "s4", gara_id: "g2", circuito_id: null, stato: "iscritto", quota_prevista: 35, scadenza_prevista: gd(3), nota_socio: null, importo: 37.5, spese: 2.5, pagato: false, bonifico_dichiarato_at: ora, annullamento_richiesto: false, nota_admin: null, created_at: ora },
+    ] : [];
+    db.permessi ??= [{ socio_id: "s4", modulo: "iscrizioni" }];
+  };
+  const puoDemo = (m) => ["admin", "superadmin"].includes(meObj()?.ruolo) || (db.permessi || []).some((p) => p.socio_id === db.me && p.modulo === m);
+  const soloModulo = (m) => { iscrDemo(); if (!puoDemo(m)) throw new Error("Permesso negato"); };
+  const scaglioneDemo = (gara_id, circuito_id) => {
+    const marg = Number(db.impostazioni.margine_giorni) || 0;
+    const oggi = new Date(); oggi.setHours(0, 0, 0, 0);
+    return db.quote.filter((q) => (gara_id ? q.gara_id === gara_id : q.circuito_id === circuito_id))
+      .sort((a, b) => (a.scadenza || "9999").localeCompare(b.scadenza || "9999"))
+      .find((q) => !q.scadenza || new Date(q.scadenza + "T00:00:00").getTime() - marg * 864e5 >= oggi.getTime()) || null;
+  };
+  const conEvento = (r) => ({ ...r, gara: r.gara_id ? db.gare.find((g) => g.id === r.gara_id) || null : null, circuito: r.circuito_id ? db.circuiti.find((c) => c.id === r.circuito_id) || null : null });
   const soloSuper = () => { if (meObj()?.ruolo !== "superadmin") throw new Error("Solo superadmin"); };
   const soloAdmin = () => { if (!["admin", "superadmin"].includes(meObj()?.ruolo)) throw new Error("Solo admin"); };
   const codice = () => Array.from({ length: 8 }, () => "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"[Math.floor(Math.random() * 32)]).join("");
 
   return {
     demo: true,
-    get me() { return meObj(); },
+    get me() { const m = meObj(); if (!m) return null; iscrDemo(); return { ...m, permessi: db.permessi.filter((p) => p.socio_id === m.id).map((p) => p.modulo) }; },
     init: async () => meObj(),
     async riscatta(c) {
       const s = db.soci.find((x) => x.codice === String(c).trim().toUpperCase());
@@ -152,8 +185,8 @@ export function createApi() {
     async annullaUscita(id) { const u = db.uscite.find((x) => x.id === id); u.annullata = true; u.annullata_at = new Date().toISOString(); save(); },
 
     avvisi: () => wait([...db.avvisi].sort((a, b) => b.created_at.localeCompare(a.created_at)).map((a) => ({ ...a, autore: socio(a.autore_id) }))),
-    async creaAvviso(a) { soloAdmin(); db.avvisi.push({ id: uid(), ...a, autore_id: db.me, created_at: new Date().toISOString() }); save(); },
-    async eliminaAvviso(id) { soloAdmin(); db.avvisi = db.avvisi.filter((a) => a.id !== id); save(); },
+    async creaAvviso(a) { soloModulo("avvisi"); db.avvisi.push({ id: uid(), ...a, autore_id: db.me, created_at: new Date().toISOString() }); save(); },
+    async eliminaAvviso(id) { soloModulo("avvisi"); db.avvisi = db.avvisi.filter((a) => a.id !== id); save(); },
 
     // ----- sondaggi (demo)
     sondaggi() {
@@ -175,14 +208,14 @@ export function createApi() {
       return db.sondaggi.filter((s) => !s.chiuso && (!s.scadenza || new Date(s.scadenza) > new Date()) && !db.risposte.some((r) => r.sondaggio_id === s.id && r.socio_id === db.me)).length;
     },
     async salvaSondaggio({ id, opzioni, ...d }) {
-      soloAdmin(); sondaggiDemo();
+      soloModulo("sondaggi"); sondaggiDemo();
       const ops = opzioni.map((o, i) => ({ id: o.id || uid(), testo: o.testo, conta: o.conta !== false, ordine: i }));
       if (id) Object.assign(db.sondaggi.find((s) => s.id === id), d, { opzioni: ops });
       else db.sondaggi.push({ id: uid(), ...d, chiuso: false, creato_da: db.me, created_at: new Date().toISOString(), opzioni: ops });
       save();
     },
-    async chiudiSondaggio(id, chiuso) { soloAdmin(); db.sondaggi.find((s) => s.id === id).chiuso = chiuso; save(); },
-    async eliminaSondaggio(id) { soloAdmin(); db.sondaggi = db.sondaggi.filter((s) => s.id !== id); db.risposte = db.risposte.filter((r) => r.sondaggio_id !== id); save(); },
+    async chiudiSondaggio(id, chiuso) { soloModulo("sondaggi"); db.sondaggi.find((s) => s.id === id).chiuso = chiuso; save(); },
+    async eliminaSondaggio(id) { soloModulo("sondaggi"); db.sondaggi = db.sondaggi.filter((s) => s.id !== id); db.risposte = db.risposte.filter((r) => r.sondaggio_id !== id); save(); },
     async vota(id, opzioni, quantita, note) {
       const s = db.sondaggi.find((x) => x.id === id);
       if (s.chiuso || (s.scadenza && new Date(s.scadenza) < new Date())) throw new Error("Il sondaggio è chiuso");
@@ -196,12 +229,12 @@ export function createApi() {
 
     convenzioni: () => wait(db.convenzioni.filter((c) => c.attiva).sort((a, b) => a.negozio.localeCompare(b.negozio))),
     async salvaConvenzione(c) {
-      soloAdmin();
+      soloModulo("convenzioni");
       if (c.id) Object.assign(db.convenzioni.find((x) => x.id === c.id), c);
       else db.convenzioni.push({ ...c, id: uid(), attiva: true });
       save();
     },
-    async eliminaConvenzione(id) { soloAdmin(); db.convenzioni = db.convenzioni.filter((c) => c.id !== id); save(); },
+    async eliminaConvenzione(id) { soloModulo("convenzioni"); db.convenzioni = db.convenzioni.filter((c) => c.id !== id); save(); },
 
 
     async compleanni(giorni = 7) {
@@ -240,7 +273,7 @@ export function createApi() {
       save();
     },
     async salvaGara(g) {
-      soloAdmin();
+      soloModulo("gare");
       if (g.id) Object.assign(db.gare.find((x) => x.id === g.id), g);
       else db.gare.push({ ...g, id: uid(), adesioni: [] });
       save();
@@ -260,7 +293,7 @@ export function createApi() {
       ].filter(() => !regione || regione === "Emilia-Romagna"));
     },
     async inserisciGare(lista) {
-      soloAdmin();
+      soloModulo("gare");
       for (const g of lista) db.gare.push({ id: "g" + Date.now() + Math.random().toString(36).slice(2, 6), adesioni: [], creato_da: db.me, ...g });
       save();
     },
@@ -277,7 +310,84 @@ export function createApi() {
     },
     async eliminaFonte(id) { soloSuper(); db.fonti = db.fonti.filter((f) => f.id !== id); save(); },
     async segnaFonteControllata(id) { soloSuper(); db.fonti.find((f) => f.id === id).ultimo_controllo = new Date().toISOString(); save(); },
-    async eliminaGara(id) { soloAdmin(); db.gare = db.gare.filter((g) => g.id !== id); save(); },
+    async eliminaGara(id) { soloModulo("gare"); db.gare = db.gare.filter((g) => g.id !== id); save(); },
+
+    // ----- iscrizioni alle gare (demo)
+    async impostazioni() { iscrDemo(); return wait(db.impostazioni); },
+    async salvaImpostazione(k, v) { soloSuper(); iscrDemo(); db.impostazioni[k] = v; save(); },
+    async datiIscrizioni() {
+      iscrDemo();
+      const conteggi = [];
+      for (const r of db.richieste.filter((x) => ["richiesta", "iscritto"].includes(x.stato))) {
+        let c = conteggi.find((x) => x.gara_id === r.gara_id && x.circuito_id === r.circuito_id);
+        if (!c) conteggi.push((c = { gara_id: r.gara_id, circuito_id: r.circuito_id, iscritti: 0, richieste: 0 }));
+        r.stato === "iscritto" ? c.iscritti++ : c.richieste++;
+      }
+      return wait({ circuiti: db.circuiti.filter((c) => c.attivo !== false), quote: db.quote, conteggi,
+        mie: db.richieste.filter((r) => r.socio_id === db.me).sort((a, b) => b.created_at.localeCompare(a.created_at)).map(conEvento) });
+    },
+    async richiediIscrizione({ gara_id, circuito_id, nota }) {
+      iscrDemo();
+      if (gara_id) { const g = db.gare.find((x) => x.id === gara_id); if (new Date(g.data + "T23:59:59") < new Date()) throw new Error("La gara è già passata"); }
+      const ha = db.quote.some((q) => (gara_id ? q.gara_id === gara_id : q.circuito_id === circuito_id));
+      const s = scaglioneDemo(gara_id, circuito_id);
+      if (ha && !s) throw new Error("Le iscrizioni tramite la squadra sono chiuse per questo evento");
+      if (db.richieste.some((r) => r.socio_id === db.me && ["richiesta", "iscritto"].includes(r.stato) && (gara_id ? r.gara_id === gara_id : r.circuito_id === circuito_id)))
+        throw new Error("Hai già una richiesta attiva per questo evento");
+      const id = uid();
+      db.richieste.push({ id, socio_id: db.me, gara_id: gara_id || null, circuito_id: circuito_id || null, stato: "richiesta", quota_prevista: s?.importo ?? null, scadenza_prevista: s?.scadenza ?? null,
+        nota_socio: (nota || "").trim().slice(0, 300) || null, importo: null, spese: null, pagato: false, bonifico_dichiarato_at: null, annullamento_richiesto: false, nota_admin: null, created_at: new Date().toISOString() });
+      save(); return id;
+    },
+    async annullaRichiesta(id) {
+      iscrDemo();
+      const r = db.richieste.find((x) => x.id === id);
+      if (r.socio_id !== db.me) throw new Error("Permesso negato");
+      if (r.stato === "richiesta") { Object.assign(r, { stato: "annullata", annullata_at: new Date().toISOString(), annullata_da: db.me }); save(); return "annullata"; }
+      if (r.stato === "iscritto") { r.annullamento_richiesto = true; save(); return "richiesto"; }
+      return r.stato;
+    },
+    async segnalaBonifico(id) { iscrDemo(); const r = db.richieste.find((x) => x.id === id && x.socio_id === db.me); r.bonifico_dichiarato_at = new Date().toISOString(); save(); },
+    async tutteRichieste() { soloModulo("iscrizioni"); return wait(db.richieste.map((r) => ({ ...conEvento(r), socio: socio(r.socio_id) }))); },
+    async aggiornaRichiesta(id, patch) {
+      soloModulo("iscrizioni");
+      const r = db.richieste.find((x) => x.id === id);
+      if ((patch.stato || r.stato) === "iscritto" && (patch.importo ?? r.importo) == null) throw new Error("Inserisci l'importo da bonificare");
+      if (patch.stato === "annullata" && r.stato !== "annullata") Object.assign(r, { annullata_at: new Date().toISOString(), annullata_da: db.me, annullamento_richiesto: false });
+      if (["iscritto", "rifiutata"].includes(patch.stato) && r.stato !== patch.stato) Object.assign(r, { gestita_at: new Date().toISOString(), gestita_da: db.me });
+      Object.assign(r, patch); save();
+    },
+    async segnaIscritti(ids, importo, spese) {
+      soloModulo("iscrizioni");
+      if (!(importo > 0)) throw new Error("Inserisci l'importo da bonificare");
+      for (const r of db.richieste.filter((x) => ids.includes(x.id) && x.stato === "richiesta")) Object.assign(r, { stato: "iscritto", importo, spese, gestita_at: new Date().toISOString(), gestita_da: db.me });
+      save();
+    },
+    async eliminaRichiesta(id) { soloModulo("iscrizioni"); db.richieste = db.richieste.filter((r) => !(r.id === id && ["annullata", "rifiutata"].includes(r.stato))); save(); },
+    async salvaQuote({ gara_id, circuito_id }, righe) {
+      iscrDemo(); if (!puoDemo("gare") && !puoDemo("iscrizioni")) throw new Error("Permesso negato");
+      db.quote = db.quote.filter((q) => (gara_id ? q.gara_id !== gara_id : q.circuito_id !== circuito_id));
+      for (const r of righe) db.quote.push({ id: uid(), gara_id: gara_id || null, circuito_id: circuito_id || null, scadenza: r.scadenza || null, importo: r.importo });
+      save();
+    },
+    async salvaCircuito({ id, ...d }) {
+      iscrDemo(); if (!puoDemo("gare") && !puoDemo("iscrizioni")) throw new Error("Permesso negato");
+      if (db.circuiti.some((c) => c.id !== id && c.nome.toLowerCase() === (d.nome || "").toLowerCase())) throw new Error("Esiste già un elemento con questo nome");
+      if (id) { Object.assign(db.circuiti.find((c) => c.id === id), d); save(); return id; }
+      const nid = uid(); db.circuiti.push({ attivo: true, ...d, id: nid }); save(); return nid;
+    },
+    async linkCalendario(rigenera = false) {
+      soloModulo("iscrizioni");
+      if (rigenera || !db.calToken) { db.calToken = Array.from({ length: 64 }, () => "0123456789abcdef"[Math.floor(Math.random() * 16)]).join(""); save(); }
+      return `https://esempio.supabase.co/functions/v1/iscrizioni-calendario?t=${db.calToken}`;
+    },
+    async tuttiPermessi() { soloAdmin(); iscrDemo(); return wait(db.permessi); },
+    async impostaPermesso(socioId, modulo, si) {
+      soloAdmin(); iscrDemo();
+      db.permessi = db.permessi.filter((p) => !(p.socio_id === socioId && p.modulo === modulo));
+      if (si) db.permessi.push({ socio_id: socioId, modulo });
+      save();
+    },
 
     // ----- divise
     divise: () => wait(db.capi.filter((c) => c.attivo !== false)),
@@ -301,26 +411,26 @@ export function createApi() {
     },
     async annullaPrenotazione(id) {
       const p = db.prenotazioni.find((x) => x.id === id);
-      if (p.socio_id !== db.me && !["admin", "superadmin"].includes(meObj()?.ruolo)) throw new Error("Permesso negato");
-      if (p.stato === "consegnata" && !["admin", "superadmin"].includes(meObj()?.ruolo)) throw new Error("Capo già consegnato: contatta un admin");
+      if (p.socio_id !== db.me && !puoDemo("divise")) throw new Error("Permesso negato");
+      if (p.stato === "consegnata" && !puoDemo("divise")) throw new Error("Capo già consegnato: contatta un admin");
       const c = db.capi.find((x) => x.id === p.capo_id);
       if (p.scalato && p.stato !== "consegnata") c.taglie.find((x) => x.t === p.taglia).disp += p.qta;
       p.stato = "annullata"; p.annullata_at = new Date().toISOString(); p.annullata_da = db.me; save();
     },
     async tuttePrenotazioni() {
-      soloAdmin();
+      soloModulo("divise");
       return wait(db.prenotazioni.filter((p) => p.stato !== "annullata").sort((a, b) => b.created_at.localeCompare(a.created_at))
         .map((p) => ({ ...p, capo: db.capi.find((c) => c.id === p.capo_id), socio: socio(p.socio_id) })));
     },
     async annullate() {
-      soloAdmin();
+      soloModulo("divise");
       return wait(db.prenotazioni.filter((p) => p.stato === "annullata").sort((a, b) => (b.annullata_at || "").localeCompare(a.annullata_at || ""))
         .map((p) => ({ ...p, capo: db.capi.find((c) => c.id === p.capo_id), socio: socio(p.socio_id), annullatore: socio(p.annullata_da) })));
     },
-    async eliminaPrenotazione(id) { soloAdmin(); db.prenotazioni = db.prenotazioni.filter((p) => !(p.id === id && p.stato === "annullata")); save(); },
-    async aggiornaPrenotazione(id, patch) { soloAdmin(); Object.assign(db.prenotazioni.find((x) => x.id === id), patch); save(); },
+    async eliminaPrenotazione(id) { soloModulo("divise"); db.prenotazioni = db.prenotazioni.filter((p) => !(p.id === id && p.stato === "annullata")); save(); },
+    async aggiornaPrenotazione(id, patch) { soloModulo("divise"); Object.assign(db.prenotazioni.find((x) => x.id === id), patch); save(); },
     async salvaCapo(c) {
-      soloAdmin();
+      soloModulo("divise");
       if (c.id) Object.assign(db.capi.find((x) => x.id === c.id), c);
       else db.capi.push({ attivo: true, ...c, id: uid() });
       save();
@@ -335,14 +445,14 @@ export function createApi() {
     async resetInvito(id) { soloAdmin(); const s = socio(id); s.codice = codice(); s.n_dispositivi = 0; save(); return s.codice; },
     async aggiornaSocio(id, patch) { soloAdmin(); Object.assign(socio(id), patch); save(); },
     async aggiungiLuogo(nome) {
-      soloAdmin();
+      soloModulo("luoghi");
       if (db.luoghi.some((l) => l.nome.toLowerCase() === nome.toLowerCase())) throw new Error("Esiste già un elemento con questo nome");
       db.luoghi.push({ id: Math.max(0, ...db.luoghi.map((l) => l.id)) + 1, nome, link_mappa: null, ordine: 100 }); save();
     },
-    async impostaCoordinateLuogo(id, lat, lon) { const l = db.luoghi.find((x) => x.id === id); if (l && (l.lat == null || db.soci.find((x) => x.id === db.me)?.ruolo !== "socio")) { l.lat = lat; l.lon = lon; save(); } },
-    async rinominaLuogo(id, nome) { soloAdmin(); db.luoghi.find((l) => l.id === id).nome = nome; save(); },
+    async impostaCoordinateLuogo(id, lat, lon) { const l = db.luoghi.find((x) => x.id === id); if (l && (l.lat == null || puoDemo("luoghi"))) { l.lat = lat; l.lon = lon; save(); } },
+    async rinominaLuogo(id, nome) { soloModulo("luoghi"); db.luoghi.find((l) => l.id === id).nome = nome; save(); },
     async eliminaLuogo(id) {
-      soloAdmin();
+      soloModulo("luoghi");
       if (db.uscite.some((u) => u.luogo_id === id)) throw new Error("Elemento in uso, non si può eliminare");
       db.luoghi = db.luoghi.filter((l) => l.id !== id); save();
     },
