@@ -48,7 +48,8 @@ Deno.serve(async (req) => {
   const sb = createClient(Deno.env.get("SUPABASE_URL")!, chiaveServizio(), { auth: { persistSession: false } });
 
   // chi è il gestore e ha ancora il permesso?
-  const { data: tok } = await sb.from("calendario_token").select("socio_id, socio:soci(attivo, ruolo, permessi!permessi_socio_id_fkey(modulo))").eq("token", token).maybeSingle();
+  const { data: tok, error: errTok } = await sb.from("calendario_token").select("socio_id, socio:soci(attivo, ruolo, permessi!permessi_socio_id_fkey(modulo))").eq("token", token).maybeSingle();
+  if (errTok) { console.error("calendario_token:", errTok.message); return new Response("Errore temporaneo, riprova più tardi", { status: 503 }); }
   // deno-lint-ignore no-explicit-any
   const s: any = tok?.socio;
   const ok = s?.attivo && (["admin", "superadmin"].includes(s.ruolo) || (s.permessi || []).some((p: { modulo: string }) => p.modulo === "iscrizioni"));
